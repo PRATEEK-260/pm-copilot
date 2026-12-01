@@ -117,3 +117,34 @@ def render_markdown(facts: dict, n: StatusNarrative) -> str:
     if n.asks_of_client:
         lines += ["## What we need from you", *[f"- {plain(a)}" for a in n.asks_of_client], ""]
     return "\n".join(lines)
+
+
+# ---------- pre-meeting brief: the start of the loop brief -> meeting -> minutes -> plan update -> next brief ----------
+
+def meeting_brief(conn: sqlite3.Connection, project_id: int, today: date) -> dict:
+    """One page for the PM before a client meeting. Plain code over live data: no LLM call, nothing to go wrong live."""
+    f = status_facts(conn, project_id, today)
+    awaiting = [c for c in f["change_requests"] if c["status"] == "sent"]
+    project = db.rows(conn, "SELECT * FROM projects WHERE id = ?", (project_id,))[0]
+    tasks = delivery.load_tasks(conn, project_id)
+    sched = compute(tasks, date.fromisoformat(project["start_date"]))
+    names = {t.id: t.name for t in tasks}
+    overdue = [r["task"] for r in get_risks(tasks, sched, date.fromisoformat(project["current_deadline"]), today)
+               if r["rule"] == "overdue"]
+    agenda = []
+    if overdue:
+        agenda.append("Overdue, confirm status: " + "; ".join(f"{t} {names[t]}" for t in overdue))
+    if f["blocked"]:
+        agenda.append("Unblock: " + "; ".join(f"{b['task']} ({b['reason']})" if b["reason"] else b["task"] for b in f["blocked"]))
+    if awaiting:
+        agenda.append("Client sign-off needed on " + ", ".join(f"CR-{c['id']}" for c in awaiting))
+    if f["needs_pm_decision"]:
+        agenda.append("Agree scope for: " + "; ".join(u["text"] for u in f["needs_pm_decision"]))
+    if f["client_actions"]:
+        agenda.append("Check client actions: " + "; ".join(a["text"] for a in f["client_actions"]))
+    agenda.append("Progress since last meeting and next week's plan")
+    return {
+        "rag": f["rag"], "deadline": f["deadline"], "projected_end": f["projected_end"],
+        "risks": f["risks"], "blocked": f["blocked"], "awaiting_client": awaiting,
+        "scope_questions": f["needs_pm_decision"], "client_actions": f["client_actions"], "agenda": agenda,
+    }

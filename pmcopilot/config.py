@@ -22,6 +22,9 @@ GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
 EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-2")
 CHROMA_DIR = DATA_DIR / "chroma"
 
+# Teams Workflows webhook for status and risk alerts (optional). Posting is always a PM click.
+TEAMS_WEBHOOK_URL = os.getenv("TEAMS_WEBHOOK_URL", "")
+
 # Safe mode: replay cached LLM outputs only, never call the API.
 SAFE_MODE = os.getenv("PMC_SAFE_MODE", "0") == "1"
 

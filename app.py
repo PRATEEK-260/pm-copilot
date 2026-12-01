@@ -6,7 +6,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from pmcopilot import config, db, delivery, project, report, scope
+from pmcopilot import config, db, delivery, project, report, scope, teams
 from pmcopilot.demo import SAMPLE_UPDATE
 from pmcopilot.safe import plain
 from pmcopilot.graph import MEETING_GRAPH, SETUP_GRAPH, UPDATE_GRAPH
@@ -80,6 +80,20 @@ def why_panel(trace: list[dict]):
                 st.markdown(f"{i}. **Code** `{s['step']}` · {s['ms']} ms · {plain(extra)}")
 
 
+def teams_button(label: str, payload_fn, key: str, audit_action: str):
+    """Posting to Teams is always a PM click. Without a webhook URL the button explains how to set one."""
+    if not config.TEAMS_WEBHOOK_URL:
+        st.caption(f"{label}: set TEAMS_WEBHOOK_URL in .env to enable Teams alerts.")
+        return
+    if st.button(label, key=key):
+        try:
+            teams.post(payload_fn())
+            db.audit(conn, "PM", audit_action)
+            st.success("Posted to Teams.")
+        except teams.TeamsError as e:
+            st.error(plain(e))
+
+
 def plan_table(draft, sched) -> pd.DataFrame:
     return pd.DataFrame(
         [
@@ -139,6 +153,18 @@ VERDICT_LABEL = {"in_scope": "🟢 In scope", "out_of_scope": "🔴 Out of scope
 
 with tab_meeting:
     st.subheader("Scope Guard: client meeting")
+    if delivery.load_tasks(conn, pid):
+        bf = report.meeting_brief(conn, pid, config.TODAY)
+        with st.expander(f"Before the meeting: brief from the Delivery Agent · {bf['rag']}"):
+            st.markdown(f"Go-live agreed **{bf['deadline']}**, projected **{bf['projected_end']}**")
+            st.markdown("**Suggested agenda**")
+            for i, item in enumerate(bf["agenda"], 1):
+                st.markdown(f"{i}\\. {plain(item)}")
+            for r in bf["risks"]:
+                (st.error if r["level"] == "HIGH" else st.warning)(f"**{r['level']}** · {plain(r['text'])}")
+            if bf["awaiting_client"]:
+                st.markdown("**Change requests awaiting client sign-off**")
+                st.dataframe(pd.DataFrame(bf["awaiting_client"]), hide_index=True, width="stretch")
     transcript = st.text_area("Transcript", (config.SAMPLE_DIR / "transcript.txt").read_text(), height=260)
     approved = delivery.load_tasks(conn, pid)
     if not approved:
@@ -280,6 +306,9 @@ with tab_board:
             st.success("No risks flagged.")
         for r in risks:
             (st.error if r["level"] == "HIGH" else st.warning)(f"**{r['level']}** · {plain(r["text"])}")
+        if any(r["level"] == "HIGH" for r in risks):
+            teams_button("Send HIGH risk alert to Teams", lambda: teams.risk_card(proj["name"], risks),
+                         key="teams_risk", audit_action="teams.risk_alert_posted")
 
 # ---------- 4. Status ----------
 RAG_ICON = {"Red": "🔴", "Amber": "🟠", "Green": "🟢"}
@@ -360,6 +389,8 @@ with tab_status:
                     st.markdown(f"- {plain(x)}")
         st.download_button("Download report (.md)", report.render_markdown(f, n),
                            file_name=f"status-{f['today']}.md", mime="text/markdown")
+        teams_button("Post status report to Teams", lambda: teams.status_card(f, n),
+                     key="teams_report", audit_action="teams.status_report_posted")
         why_panel(rp.get("trace", []))
 
 # ---------- audit ----------
