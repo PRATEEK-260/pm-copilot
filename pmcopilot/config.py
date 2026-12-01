@@ -1,0 +1,23 @@
+"""Paths and settings. Secrets come from .env, never from code."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+DATA_DIR = ROOT / "data"
+SAMPLE_DIR = DATA_DIR / "sample"
+CACHE_DIR = DATA_DIR / "cache"
+DB_PATH = Path(os.getenv("PMC_DB_PATH", DATA_DIR / "pmcopilot.db"))
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+# Copy the current *stable* Flash model name from Google AI Studio and freeze it before the demo.
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+# Safe mode: replay cached LLM outputs only, never call the API.
+SAFE_MODE = os.getenv("PMC_SAFE_MODE", "0") == "1"
+
+HOURS_PER_DAY = 8

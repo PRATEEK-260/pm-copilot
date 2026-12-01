@@ -1,0 +1,13 @@
+{
+  "note": "Hand-written reference plan for the sample SOW. Used by tests and as the expected shape of the Delivery Agent's draft.",
+  "tasks": [
+    {"id": "T1", "name": "Kickoff and requirements", "role": "consultant", "estimate_days": 1, "depends_on": [], "phase": "kickoff", "sow_clause": "1.1"},
+    {"id": "T2", "name": "Copilot Studio environment setup", "role": "developer", "estimate_days": 1, "depends_on": ["T1"], "phase": "setup", "sow_clause": "2.1"},
+    {"id": "T3", "name": "SharePoint knowledge source integration", "role": "developer", "estimate_days": 2, "depends_on": ["T2"], "phase": "build", "sow_clause": "2.2"},
+    {"id": "T4", "name": "Build HR and IT topics", "role": "consultant", "estimate_days": 4, "depends_on": ["T2"], "phase": "build", "sow_clause": "2.3"},
+    {"id": "T5", "name": "Publish agent to Teams", "role": "developer", "estimate_days": 1, "depends_on": ["T3", "T4"], "phase": "build", "sow_clause": "2.4"},
+    {"id": "T6", "name": "User acceptance testing and fixes", "role": "consultant", "estimate_days": 2, "depends_on": ["T5"], "phase": "uat", "sow_clause": "2.5"},
+    {"id": "T7", "name": "Admin guide and quick-start guide", "role": "consultant", "estimate_days": 2, "depends_on": ["T4"], "phase": "build", "sow_clause": "2.6"},
+    {"id": "T8", "name": "Knowledge transfer and go-live", "role": "consultant", "estimate_days": 1, "depends_on": ["T6", "T7"], "phase": "go_live", "sow_clause": "2.7"}
+  ]
+}

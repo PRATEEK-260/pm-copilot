@@ -1,0 +1,19 @@
+Meeting: Knowledge Base Copilot, weekly check-in
+Date: 2026-12-09
+Attendees: Anita Rao (Penthara, PM), Vikram Singh (Penthara, developer), Priya Mehta (Meridian Care, HR lead), Rahul Verma (Meridian Care, IT manager)
+
+Anita: Thanks for joining. Quick update first: the Copilot Studio environment is set up and Vikram has started on the HR topics.
+Priya: Great. The demo build looked good. Can it also answer questions about our leave policy and onboarding for new joiners? That's what people ask HR most.
+Anita: Yes, leave and onboarding are part of the HR topics we're building.
+Rahul: On the IT side, when someone asks about a broken laptop, can it also raise a ticket in ServiceNow for them? That would save my team a lot of time.
+Vikram: Technically we could look at a connector for that.
+Rahul: Good, let's plan for it then.
+Priya: One more thing. A lot of our nursing staff would like answers in Hindi too, not only English.
+Anita: Noted, let me check that against the plan and come back to you.
+Rahul: About the SharePoint sites, we'll share the site list by Friday. Permissions need sign-off from our security team.
+Anita: Thanks Rahul. We need read access to those sites before Vikram can connect them.
+Priya: And maybe one extra training session for the HR team, so they know how to keep the answers current?
+Anita: Let's discuss the format of the handover.
+Priya: Also, we decided to pilot with the HR department first before rolling it out to everyone.
+Anita: Agreed, HR goes first. I'll send the minutes after this call.
+Rahul: Sounds good. Talk next week.

@@ -1,0 +1,22 @@
+[project]
+name = "pm-copilot"
+version = "0.1.0"
+description = "PM Copilot: Delivery Agent + Scope Guard demo"
+requires-python = ">=3.12"
+dependencies = [
+    "google-genai>=3.6.1",
+    "langgraph>=1.2.24",
+    "pandas>=3.1.2",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "streamlit>=1.67.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"

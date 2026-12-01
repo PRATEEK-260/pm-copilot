@@ -1,0 +1,51 @@
+"""Load a SOW + rate card into the store. Code only, no LLM."""
+
+import csv
+import re
+import sqlite3
+from pathlib import Path
+
+from . import config, db
+from .sow import parse_sow
+
+
+def load_rate_card(conn: sqlite3.Connection, path: Path = config.SAMPLE_DIR / "rate_card.csv") -> int:
+    with open(path, newline="") as f:
+        items = list(csv.DictReader(f))
+    conn.executemany(
+        "INSERT OR REPLACE INTO rate_card VALUES (:work_type,:description,:min_hours,:max_hours,:role,:hourly_rate,:insert_before)",
+        items,
+    )
+    conn.commit()
+    return len(items)
+
+
+def create_project_from_sow(conn: sqlite3.Connection, sow_text: str) -> int:
+    meta, clauses = parse_sow(sow_text)
+    m = re.search(r"\d+(?:\.\d+)?", meta.get("blended rate for changes", ""))
+    rate = float(m.group()) if m else 60.0
+    cur = conn.execute(
+        "INSERT INTO projects (name, client, start_date, original_deadline, current_deadline, hourly_rate) VALUES (?,?,?,?,?,?)",
+        (
+            "Knowledge Base Copilot",
+            meta.get("client", ""),
+            meta["start date"],
+            meta["go-live date"],
+            meta["go-live date"],
+            rate,
+        ),
+    )
+    pid = cur.lastrowid
+    assert pid is not None
+    conn.executemany(
+        "INSERT INTO sow_clauses (project_id, clause_no, text, type, section) VALUES (?,?,?,?,?)",
+        [(pid, c.clause_no, c.text, c.type, c.section) for c in clauses],
+    )
+    conn.commit()
+    db.audit(conn, "system", "project.created_from_sow", after={"project_id": pid, "clauses": len(clauses)})
+    return pid
+
+
+def load_sample(conn: sqlite3.Connection) -> int:
+    load_rate_card(conn)
+    return create_project_from_sow(conn, (config.SAMPLE_DIR / "sow.md").read_text())

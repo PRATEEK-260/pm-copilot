@@ -1,0 +1,8 @@
+work_type,description,min_hours,max_hours,role,hourly_rate,insert_before
+ticketing_integration,Integrate the agent with a ticketing system (ServiceNow or similar),24,40,developer,60,uat
+multilingual_support,Add answers in one extra language,16,32,developer,60,uat
+extra_training_session,One extra training or handover session,3,5,consultant,60,go_live
+reporting_dashboard,Usage or analytics dashboard (Power BI),16,24,developer,60,go_live
+extra_knowledge_source,Connect one extra knowledge source beyond the SOW limit,4,8,developer,60,uat
+extra_topics_pack,Build up to 10 extra topics,8,16,consultant,60,uat
+content_cleanup,Rewrite or clean up client source documents,8,24,consultant,60,uat
