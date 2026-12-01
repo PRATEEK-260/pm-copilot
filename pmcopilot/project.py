@@ -3,6 +3,7 @@
 import csv
 import re
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 from . import config, db
@@ -20,6 +21,12 @@ def load_rate_card(conn: sqlite3.Connection, path: Path = config.SAMPLE_DIR / "r
     return len(items)
 
 
+def sow_title(sow_text: str) -> str:
+    """'# Statement of Work: Knowledge Base Copilot' -> 'Knowledge Base Copilot'."""
+    first = next((l.strip() for l in sow_text.splitlines() if l.startswith("# ")), "# Project")
+    return first[2:].split(":", 1)[-1].strip()[:80] or "Project"
+
+
 def create_project_from_sow(conn: sqlite3.Connection, sow_text: str) -> int:
     meta, clauses = parse_sow(sow_text)
     m = re.search(r"\d+(?:\.\d+)?", meta.get("blended rate for changes", ""))
@@ -27,7 +34,7 @@ def create_project_from_sow(conn: sqlite3.Connection, sow_text: str) -> int:
     cur = conn.execute(
         "INSERT INTO projects (name, client, start_date, original_deadline, current_deadline, hourly_rate) VALUES (?,?,?,?,?,?)",
         (
-            "Knowledge Base Copilot",
+            sow_title(sow_text),
             meta.get("client", ""),
             meta["start date"],
             meta["go-live date"],
@@ -49,3 +56,25 @@ def create_project_from_sow(conn: sqlite3.Connection, sow_text: str) -> int:
 def load_sample(conn: sqlite3.Connection) -> int:
     load_rate_card(conn)
     return create_project_from_sow(conn, (config.SAMPLE_DIR / "sow.md").read_text())
+
+
+def check_sow(sow_text: str) -> list[str]:
+    """Problems that stop an uploaded SOW from becoming a project. Empty list = usable."""
+    meta, clauses = parse_sow(sow_text)
+    problems = []
+    for key in ("start date", "go-live date"):
+        try:
+            date.fromisoformat(meta.get(key, ""))
+        except ValueError:
+            problems.append(f'Add a line "{key.capitalize()}: YYYY-MM-DD" above the first section.')
+    if not any(c.type == "in_scope" for c in clauses):
+        problems.append('Add an "In scope" section with numbered clauses like "2.1 ...".')
+    return problems
+
+
+def load_sow(conn: sqlite3.Connection, sow_text: str) -> int:
+    problems = check_sow(sow_text)
+    if problems:
+        raise ValueError(" ".join(problems))
+    load_rate_card(conn)
+    return create_project_from_sow(conn, sow_text)

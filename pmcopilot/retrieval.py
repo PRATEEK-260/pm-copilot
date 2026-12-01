@@ -31,7 +31,11 @@ def index_sow(project_id: int, clauses: list[dict], trace: list | None = None) -
     """Embed and store every clause. Re-indexing is idempotent (upsert by clause number)."""
     docs = [clause_doc(c) for c in clauses]
     vectors = llm.embed(docs, "RETRIEVAL_DOCUMENT", trace=trace)
-    _collection(project_id).upsert(
+    col = _collection(project_id)
+    stale = set(col.get()["ids"]) - {c["clause_no"] for c in clauses}
+    if stale:  # a reloaded SOW with fewer clauses must not keep the old ones searchable
+        col.delete(ids=sorted(stale))
+    col.upsert(
         ids=[c["clause_no"] for c in clauses],
         embeddings=vectors,
         documents=docs,
