@@ -42,3 +42,70 @@ class AddTaskArgs(BaseModel):
 
 class NoChangeArgs(BaseModel):
     reason: str = Field(description="Why this update needs no change to the plan")
+
+
+# ---------- Scope Guard ----------
+
+class ActionItem(BaseModel):
+    text: str
+    owner: str = Field(description="Person responsible, as named in the meeting")
+    owner_side: Literal["client", "supplier"]
+    due: str | None = Field(default=None, description="Due date or day as said in the meeting, if any")
+
+
+class ClientRequest(BaseModel):
+    speaker: str
+    source_quote: str = Field(description="The client's exact words from the transcript, copied verbatim")
+    text: str = Field(description="What the client wants delivered, in one plain sentence")
+    scope_query: str = Field(description="The requested work restated in SOW terms, e.g. 'multilingual support: answers in Hindi'")
+
+
+class MeetingExtraction(BaseModel):
+    summary: str = Field(description="Three to five sentence summary of the meeting")
+    decisions: list[str] = Field(default_factory=list)
+    action_items: list[ActionItem] = Field(default_factory=list)
+    requests: list[ClientRequest] = Field(default_factory=list,
+                                          description="Only asks by the client for the supplier to deliver work or capability")
+
+
+class ScopeVerdict(BaseModel):
+    request_id: int
+    verdict: Literal["in_scope", "out_of_scope", "unclear"]
+    clause_no: str | None = Field(default=None, description="The SOW clause number the verdict relies on")
+    clause_quote: str | None = Field(default=None, description="Exact words copied from that clause that decide the verdict")
+    reason: str = Field(description="One sentence: why the clause makes this in scope, out of scope or unclear")
+    work_type: str | None = Field(default=None, description="For out_of_scope: the matching rate-card work_type, or null if none fits")
+
+
+class ScopeVerdicts(BaseModel):
+    verdicts: list[ScopeVerdict]
+
+
+class ChangeRequestText(BaseModel):
+    request_id: int
+    subject: str
+    body: str = Field(description="Email body to the client. No hours, costs or dates: a table with those is appended.")
+
+
+class ChangeRequestDrafts(BaseModel):
+    drafts: list[ChangeRequestText]
+
+
+# Agent-to-agent contract: typed messages, not free text.
+
+class ScheduleImpactRequest(BaseModel):
+    """Scope Guard -> Delivery Agent."""
+    request: str
+    estimated_hours: float = Field(gt=0)
+    role_needed: str
+    insert_before_phase: str
+
+
+class ScheduleImpactResponse(BaseModel):
+    """Delivery Agent -> Scope Guard."""
+    days_added: int
+    new_end_date: str
+    on_critical_path: bool
+    affected_tasks: list[str]
+    deadline_missed: bool
+    working_days_late: int

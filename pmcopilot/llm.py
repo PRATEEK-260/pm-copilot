@@ -175,6 +175,43 @@ def generate_tool_calls(
     raise ValueError(f"Tool calls for '{step}' failed validation after {MAX_RETRIES + 1} attempts: {last_error}")
 
 
+def embed(texts: list[str], task_type: str, *, trace: list | None = None, safe_mode: bool | None = None) -> list[list[float]]:
+    """Embeddings for SOW search. Cached per text, so safe mode can replay them."""
+    safe_mode = config.SAFE_MODE if safe_mode is None else safe_mode
+    started = time.perf_counter()
+
+    def path(t: str):
+        key = hashlib.sha256(json.dumps([config.EMBED_MODEL, task_type, t]).encode()).hexdigest()[:24]
+        return config.CACHE_DIR / "embeddings" / f"{key}.json"
+
+    missing = [t for t in dict.fromkeys(texts) if not path(t).exists()]
+    if missing:
+        if safe_mode:
+            raise LLMUnavailable("Safe mode is on and some embeddings are not cached. Run this step once online first.")
+        from google.genai import types
+
+        client = _get_client()
+        resp, _ = _call_with_backoff(
+            # One Content per text: a plain list of strings is embedded as a single input.
+            lambda model: client.models.embed_content(
+                model=model,
+                contents=[types.Content(parts=[types.Part(text=t)]) for t in missing],
+                config=types.EmbedContentConfig(task_type=task_type),
+            ),
+            models=[config.EMBED_MODEL],
+        )
+        if resp is None or len(resp.embeddings or []) != len(missing):
+            raise ValueError("Embedding response does not match the number of inputs")
+        (config.CACHE_DIR / "embeddings").mkdir(parents=True, exist_ok=True)
+        for t, e in zip(missing, resp.embeddings):
+            path(t).write_text(json.dumps(e.values))
+    if trace is not None:
+        trace.append({"kind": "llm", "step": f"embed ({task_type.lower()})", "schema": f"{len(texts)} text(s)",
+                      "source": "cache" if not missing else config.EMBED_MODEL, "attempts": 0 if not missing else 1,
+                      "ms": round((time.perf_counter() - started) * 1000)})
+    return [json.loads(path(t).read_text()) for t in texts]
+
+
 TRANSIENT_CODES = {429, 500, 503, 504}  # rate limit, server error, model overloaded, server deadline
 BACKOFF_SECONDS = (2, 5)
 REQUEST_TIMEOUT_MS = 60_000  # a hung request is retried instead of freezing the demo
@@ -183,14 +220,15 @@ PRIMARY_COOLDOWN_SECONDS = 600  # after the main model fails, use the fallback f
 _primary_down_until = 0.0
 
 
-def _call_with_backoff(call):
+def _call_with_backoff(call, models: list[str] | None = None):
     """Retry transient errors and timeouts on the main model, then on the fallback. Returns (response, model used)."""
     global _primary_down_until
     import httpx
     from google.genai import errors
 
-    models = [m for m in (config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL) if m]
-    if len(models) == 2 and time.monotonic() < _primary_down_until:
+    if models is None:
+        models = [m for m in (config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL) if m]
+    if len(models) == 2 and models[0] == config.GEMINI_MODEL and time.monotonic() < _primary_down_until:
         models.reverse()
     for i, model in enumerate(models):
         for wait in (*BACKOFF_SECONDS, None):

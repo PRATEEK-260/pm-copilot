@@ -1,0 +1,52 @@
+{
+  "summary": "The project team held a weekly check-in meeting to review progress on the Knowledge Base Copilot. The supplier confirmed that the Copilot Studio environment is ready and development on HR topics is underway. The client requested several additional capabilities, including ServiceNow ticket creation for IT issues, Hindi language support, and an extra HR training session. The parties agreed to pilot the copilot with the HR department prior to a wider rollout.",
+  "decisions": [
+    "Pilot the Knowledge Base Copilot with the HR department first before rolling it out to everyone."
+  ],
+  "action_items": [
+    {
+      "text": "Share the SharePoint site list",
+      "owner": "Rahul",
+      "owner_side": "client",
+      "due": "Friday"
+    },
+    {
+      "text": "Grant read access to the SharePoint sites to the supplier team",
+      "owner": "Rahul",
+      "owner_side": "client",
+      "due": null
+    },
+    {
+      "text": "Send the meeting minutes",
+      "owner": "Anita",
+      "owner_side": "supplier",
+      "due": null
+    }
+  ],
+  "requests": [
+    {
+      "speaker": "Priya",
+      "source_quote": "Can it also answer questions about our leave policy and onboarding for new joiners?",
+      "text": "Enable the copilot to answer questions about leave policy and onboarding for new joiners.",
+      "scope_query": "HR Q&A scope: leave policy and onboarding support"
+    },
+    {
+      "speaker": "Rahul",
+      "source_quote": "when someone asks about a broken laptop, can it also raise a ticket in ServiceNow for them?",
+      "text": "Integrate copilot with ServiceNow to automatically raise IT support tickets for broken laptops.",
+      "scope_query": "ServiceNow integration: automated IT ticket creation"
+    },
+    {
+      "speaker": "Priya",
+      "source_quote": "A lot of our nursing staff would like answers in Hindi too, not only English.",
+      "text": "Provide copilot answers in Hindi in addition to English.",
+      "scope_query": "multilingual support: answers in Hindi"
+    },
+    {
+      "speaker": "Priya",
+      "source_quote": "And maybe one extra training session for the HR team, so they know how to keep the answers current?",
+      "text": "Deliver an additional training session for the HR team on keeping copilot content updated.",
+      "scope_query": "additional training: HR team maintenance session"
+    }
+  ]
+}

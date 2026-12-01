@@ -1,13 +1,14 @@
 """PM Copilot: Streamlit front end. Run with: uv run streamlit run app.py"""
 
 import os
+import re
 from datetime import date
 
 import pandas as pd
 import streamlit as st
 
-from pmcopilot import config, db, delivery, project
-from pmcopilot.graph import SETUP_GRAPH, UPDATE_GRAPH
+from pmcopilot import config, db, delivery, project, scope
+from pmcopilot.graph import MEETING_GRAPH, SETUP_GRAPH, UPDATE_GRAPH
 from pmcopilot.schedule import compute, get_risks
 
 st.set_page_config(page_title="PM Copilot", page_icon="🧭", layout="wide")
@@ -56,17 +57,29 @@ with st.sidebar:
 tab_setup, tab_meeting, tab_board, tab_audit = st.tabs(["1 · Plan from SOW", "2 · Meeting", "3 · Board", "Audit log"])
 
 
+def plain(text) -> str:
+    """Escape markdown so LLM- or transcript-derived text can never inject links, images or HTML."""
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~])", r"\\\1", str(text))
+
+
+def money(v: float) -> str:
+    return f"{v:,.0f}" if v < 1000 else f"{v / 1000:.1f}k"
+
+
 def why_panel(trace: list[dict]):
     with st.expander("Why? — what the agent did"):
         for i, s in enumerate(trace, 1):
             if s["kind"] == "llm":
-                st.markdown(f"{i}. **LLM** `{s['step']}` → schema `{s['schema']}` · {s['source']} · "
+                st.markdown(f"{i}. **LLM** `{s['step']}` → `{s['schema']}` · {s['source']} · "
                             f"{s['attempts']} attempt(s) · {s['ms']} ms")
             elif s["kind"] == "tool_call":
-                st.markdown(f"{i}. **Tool call** `{s['step']}` · {s['args']}")
+                st.markdown(f"{i}. **Tool call** `{s['step']}` · {plain(s['args'])}")
+            elif s["kind"] == "handoff":
+                st.markdown(f"{i}. **Hand-off** {s['step']}")
+                st.json({"request": s["request"], "response": s["response"]}, expanded=False)
             else:
                 extra = {k: v for k, v in s.items() if k not in ("kind", "step", "ms")}
-                st.markdown(f"{i}. **Code** `{s['step']}` · {s['ms']} ms · {extra}")
+                st.markdown(f"{i}. **Code** `{s['step']}` · {s['ms']} ms · {plain(extra)}")
 
 
 def plan_table(draft, sched) -> pd.DataFrame:
@@ -124,10 +137,92 @@ with tab_setup:
         why_panel(result.get("trace", []))
 
 # ---------- 2. Meeting ----------
+VERDICT_LABEL = {"in_scope": "🟢 In scope", "out_of_scope": "🔴 Out of scope", "unclear": "🟡 Unclear: PM decides"}
+
 with tab_meeting:
-    st.subheader("Client meeting transcript")
-    transcript = st.text_area("Transcript", (config.SAMPLE_DIR / "transcript.txt").read_text(), height=360)
-    st.info("Scope Guard (minutes, request extraction, scope verdicts, change requests) is next on the build plan.")
+    st.subheader("Scope Guard: client meeting")
+    transcript = st.text_area("Transcript", (config.SAMPLE_DIR / "transcript.txt").read_text(), height=260)
+    approved = delivery.load_tasks(conn, pid)
+    if not approved:
+        st.info("Approve a plan in tab 1 first: Scope Guard asks the Delivery Agent for schedule impact.")
+    elif st.button("Run Scope Guard", type="primary"):
+        with st.spinner("Scope Guard is reading the transcript and checking the SOW..."):
+            st.session_state.meeting = MEETING_GRAPH.invoke({
+                "project": proj, "transcript": transcript, "tasks": approved,
+                "clauses": db.rows(conn, "SELECT clause_no, type, text, section FROM sow_clauses WHERE project_id = ?", (pid,)),
+                "rate_card": db.rows(conn, "SELECT * FROM rate_card"), "trace": []})
+            st.session_state.pop("meeting_id", None)
+
+    mt = st.session_state.get("meeting")
+    if mt and mt.get("error"):
+        st.error(mt["error"])
+    elif mt:
+        ex, results = mt["extraction"], mt["results"]
+
+        def ensure_minutes_saved() -> None:
+            if "meeting_id" not in st.session_state:
+                st.session_state.meeting_id = scope.save_meeting(conn, pid, str(config.TODAY), transcript, ex, results)
+
+        left, right = st.columns([3, 2])
+        with left:
+            st.markdown("#### Minutes")
+            st.markdown(plain(ex.summary))
+            if ex.decisions:
+                st.markdown("**Decisions**")
+                for d in ex.decisions:
+                    st.markdown(f"- {plain(d)}")
+        with right:
+            st.markdown("#### Action items")
+            st.dataframe(pd.DataFrame([a.model_dump() for a in ex.action_items]), hide_index=True, width="stretch")
+            if "meeting_id" in st.session_state:
+                st.success("Minutes saved.")
+            elif st.button("Save minutes"):
+                ensure_minutes_saved()
+                st.rerun()
+
+        counts = {v: sum(r["final_verdict"] == v for r in results) for v in VERDICT_LABEL}
+        st.markdown(f"#### Client requests: {len(results)} found · " + " · ".join(
+            f"{VERDICT_LABEL[v]} {n}" for v, n in counts.items()))
+
+        for r in results:
+            with st.container(border=True):
+                st.markdown(f"**{VERDICT_LABEL[r['final_verdict']]}** · {plain(r['text'])}")
+                st.caption(f"{plain(r['speaker'])} said: “{plain(r['source_quote'])}”")
+                if r.get("clause"):
+                    st.markdown(f"SOW **{r['clause']['clause_no']}**: “{plain(r.get('clause_quote') or '')}”  \n"
+                                f"{plain(r['reason'])}")
+                if r["final_verdict"] != r["verdict"]:
+                    st.warning(f"The agent said {r['verdict']}, but a code check failed, so a PM must decide.")
+                if r.get("impact"):
+                    est, imp = r["estimate"], r["impact"]
+                    a, b, c = st.columns(3)
+                    a.metric("Effort", f"{est['hours_min']:g}–{est['hours_max']:g} h")
+                    b.metric("Cost", f"${money(est['cost_min'])}–{money(est['cost_max'])}")
+                    c.metric("Go-live", date.fromisoformat(imp["new_end_date"]).strftime("%b %d"),
+                             f"+{imp['days_added']} days" if imp["days_added"] else "no change", delta_color="inverse")
+                    if imp["deadline_missed"]:
+                        st.error(f"Breaks the {proj['current_deadline']} deadline: on the critical path, "
+                                 f"pushes {', '.join(imp['affected_tasks'])}.")
+                    if r.get("email"):
+                        with st.expander(f"Draft change request: {plain(r['email_subject'])}"):
+                            st.code(r["email"], language=None, wrap_lines=True)
+                            key = f"cr_{r['id']}"
+                            if st.session_state.get(key):
+                                st.success("Approved and marked as sent.")
+                            elif st.button("✅ Approve change request", key=f"btn_{key}",
+                                           help="Nothing goes to the client without the PM's approval."):
+                                ensure_minutes_saved()
+                                scope.save_change_request(conn, pid, r)
+                                st.session_state[key] = True
+                                st.rerun()
+                elif r["final_verdict"] == "out_of_scope":
+                    st.info("No rate-card work type fits: the PM needs to estimate this one.")
+                if r["final_verdict"] == "unclear":
+                    st.info("Sent to the PM: the SOW does not decide this one.")
+                with st.expander("Checks"):
+                    for chk in r["checks"]:
+                        st.markdown(f"- {plain(chk)}")
+        why_panel(mt.get("trace", []))
 
 # ---------- 3. Board ----------
 with tab_board:
@@ -152,13 +247,13 @@ with tab_board:
                 with st.container(border=True):
                     st.markdown("**Proposed changes** (not saved yet)")
                     for c in pv["changes"]:
-                        st.markdown(f"- {c}")
+                        st.markdown(f"- {plain(c)}")
                     for r in pv["rejected"]:
-                        st.warning(f"Rejected by code checks: {r}")
+                        st.warning(f"Rejected by code checks: {plain(r)}")
                     moved = "unchanged" if pv["end_after"] == pv["end_before"] else f"{pv['end_before']} → **{pv['end_after']}**"
                     st.markdown(f"Projected go-live: {moved}")
                     for r in pv["new_risks"]:
-                        (st.error if r["level"] == "HIGH" else st.warning)(f"New risk · **{r['level']}** · {r['text']}")
+                        (st.error if r["level"] == "HIGH" else st.warning)(f"New risk · **{r['level']}** · {plain(r["text"])}")
                     a, b = st.columns(2)
                     if a.button("✅ Apply to board"):
                         delivery.save_update(conn, pid, update_text, upd["calls"], tasks, pv["plan"])
@@ -186,7 +281,7 @@ with tab_board:
         if not risks:
             st.success("No risks flagged.")
         for r in risks:
-            (st.error if r["level"] == "HIGH" else st.warning)(f"**{r['level']}** · {r['text']}")
+            (st.error if r["level"] == "HIGH" else st.warning)(f"**{r['level']}** · {plain(r["text"])}")
 
 # ---------- audit ----------
 with tab_audit:

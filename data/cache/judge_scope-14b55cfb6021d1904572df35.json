@@ -1,0 +1,36 @@
+{
+  "verdicts": [
+    {
+      "request_id": 0,
+      "verdict": "in_scope",
+      "clause_no": "2.3",
+      "clause_quote": "Build up to 25 topics covering HR policies (leave, benefits, onboarding of new joiners)",
+      "reason": "Clause 2.3 explicitly includes HR policy topics covering leave and onboarding of new joiners.",
+      "work_type": null
+    },
+    {
+      "request_id": 1,
+      "verdict": "out_of_scope",
+      "clause_no": "3.1",
+      "clause_quote": "Integration with ServiceNow or any other ticketing or IT service management system, including raising, updating or tracking tickets.",
+      "reason": "Clause 3.1 explicitly excludes integration with ServiceNow and raising IT support tickets.",
+      "work_type": "ticketing_integration"
+    },
+    {
+      "request_id": 2,
+      "verdict": "out_of_scope",
+      "clause_no": "3.2",
+      "clause_quote": "Multilingual support. The agent will answer in English only.",
+      "reason": "Clause 3.2 explicitly excludes multilingual support and specifies that answers will be in English only.",
+      "work_type": "multilingual_support"
+    },
+    {
+      "request_id": 3,
+      "verdict": "unclear",
+      "clause_no": "2.7",
+      "clause_quote": "Knowledge transfer to the client team, format to be agreed during the project.",
+      "reason": "Clause 2.7 mentions knowledge transfer but leaves the format to be agreed during the project.",
+      "work_type": null
+    }
+  ]
+}

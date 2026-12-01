@@ -7,8 +7,8 @@ from dataclasses import asdict
 from datetime import date
 
 from . import db, llm
-from .schedule import Schedule, ScheduleError, Task, compute, get_risks, workdays_between
-from .schemas import AddTaskArgs, NoChangeArgs, PlanDraft, UpdateTaskArgs
+from .schedule import Schedule, Task, compute, get_risks, simulate_change, workdays_between
+from .schemas import AddTaskArgs, NoChangeArgs, PlanDraft, ScheduleImpactRequest, ScheduleImpactResponse, UpdateTaskArgs
 
 PLAN_SYSTEM = """You are the Delivery Agent for an IT consultancy project manager.
 Break a Statement of Work into a delivery plan.
@@ -240,3 +240,16 @@ def save_update(conn: sqlite3.Connection, project_id: int, text: str, calls: lis
     )
     conn.commit()
     db.audit(conn, approved_by, "plan.update_applied", before=[asdict(t) for t in old], after={"text": text, "calls": calls})
+
+
+# ---------- hand-off: Scope Guard asks, the Delivery Agent answers (typed messages) ----------
+
+def ask_schedule_impact(tasks: list[Task], project: dict, req: ScheduleImpactRequest) -> ScheduleImpactResponse:
+    """What happens to go-live if we add this work? Runs on a copy of the approved plan; nothing is saved."""
+    if not tasks:
+        raise ValueError("No approved plan: approve the plan before checking schedule impact.")
+    r = simulate_change(
+        tasks, date.fromisoformat(project["start_date"]), date.fromisoformat(project["current_deadline"]),
+        name=req.request, hours=req.estimated_hours, role=req.role_needed, insert_before_phase=req.insert_before_phase,
+    )
+    return ScheduleImpactResponse(**{k: r[k] for k in ScheduleImpactResponse.model_fields})

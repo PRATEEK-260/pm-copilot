@@ -19,6 +19,8 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 # Used only when the main model keeps returning 429/503 (overloaded). Empty = no fallback.
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
+EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-2")
+CHROMA_DIR = DATA_DIR / "chroma"
 
 # Safe mode: replay cached LLM outputs only, never call the API.
 SAFE_MODE = os.getenv("PMC_SAFE_MODE", "0") == "1"
