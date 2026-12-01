@@ -16,6 +16,11 @@ st.set_page_config(page_title="PM Copilot", page_icon="🧭", layout="wide")
 SAMPLE_UPDATE = "Kickoff and environment setup are done. SharePoint access is blocked until the client's IT approves permissions."
 
 
+def plain(text) -> str:
+    """Escape markdown so LLM- or transcript-derived text can never inject links, images or HTML."""
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~])", r"\\\1", str(text))
+
+
 @st.cache_resource
 def get_conn():
     conn = db.connect()
@@ -33,11 +38,11 @@ clauses = db.rows(conn, "SELECT clause_no, type, text FROM sow_clauses WHERE pro
 with st.sidebar:
     st.title("PM Copilot")
     st.caption("Delivery Agent + Scope Guard")
-    st.markdown(f"**{proj['name']}**  \n{proj['client']}")
-    st.markdown(f"Start **{proj['start_date']}** · Go-live **{proj['current_deadline']}**")
+    st.markdown(f"**{plain(proj['name'])}**  \n{plain(proj['client'])}")
+    st.markdown(f"Start **{plain(proj['start_date'])}** · Go-live **{plain(proj['current_deadline'])}**")
     st.caption(f"Today: {config.TODAY}")
     if proj["current_deadline"] != proj["original_deadline"]:
-        st.warning(f"Moved from {proj['original_deadline']}")
+        st.warning(f"Moved from {plain(proj['original_deadline'])}")
     st.divider()
     safe = st.toggle("Demo safe mode", value=config.SAFE_MODE, help="Replay saved agent outputs; never call the API.")
     config.SAFE_MODE = safe
@@ -55,11 +60,6 @@ with st.sidebar:
         st.rerun()
 
 tab_setup, tab_meeting, tab_board, tab_audit = st.tabs(["1 · Plan from SOW", "2 · Meeting", "3 · Board", "Audit log"])
-
-
-def plain(text) -> str:
-    """Escape markdown so LLM- or transcript-derived text can never inject links, images or HTML."""
-    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~])", r"\\\1", str(text))
 
 
 def money(v: float) -> str:
@@ -118,7 +118,7 @@ with tab_setup:
     result = st.session_state.get("setup")
     if result:
         if result.get("error"):
-            st.error(result["error"])
+            st.error(plain(result["error"]))
         else:
             draft, sched = result["draft"], result["schedule"]
             c1, c2, c3 = st.columns(3)
@@ -126,11 +126,11 @@ with tab_setup:
             c2.metric("Working days", sched.project_days)
             c3.metric("Go-live", str(sched.end_date))
             st.dataframe(plan_table(draft, sched), hide_index=True, width="stretch")
-            st.markdown("**Critical path:** " + " → ".join(sched.critical_path))
+            st.markdown("**Critical path:** " + " → ".join(plain(t) for t in sched.critical_path))
             for w in result.get("warnings", []):
-                st.warning(w)
+                st.warning(plain(w))
             for a in draft.assumptions:
-                st.info(f"Assumption: {a}")
+                st.info(f"Assumption: {plain(a)}")
             if st.button("✅ Approve plan", help="Nothing reaches the board until the PM approves."):
                 delivery.approve_plan(conn, pid, draft)
                 st.success("Plan approved and saved to the board.")
@@ -155,7 +155,7 @@ with tab_meeting:
 
     mt = st.session_state.get("meeting")
     if mt and mt.get("error"):
-        st.error(mt["error"])
+        st.error(plain(mt["error"]))
     elif mt:
         ex, results = mt["extraction"], mt["results"]
 
@@ -189,10 +189,10 @@ with tab_meeting:
                 st.markdown(f"**{VERDICT_LABEL[r['final_verdict']]}** · {plain(r['text'])}")
                 st.caption(f"{plain(r['speaker'])} said: “{plain(r['source_quote'])}”")
                 if r.get("clause"):
-                    st.markdown(f"SOW **{r['clause']['clause_no']}**: “{plain(r.get('clause_quote') or '')}”  \n"
+                    st.markdown(f"SOW **{plain(r['clause']['clause_no'])}**: “{plain(r.get('clause_quote') or '')}”  \n"
                                 f"{plain(r['reason'])}")
                 if r["final_verdict"] != r["verdict"]:
-                    st.warning(f"The agent said {r['verdict']}, but a code check failed, so a PM must decide.")
+                    st.warning(f"The agent said {plain(r['verdict'])}, but a code check failed, so a PM must decide.")
                 if r.get("impact"):
                     est, imp = r["estimate"], r["impact"]
                     a, b, c = st.columns(3)
@@ -201,8 +201,8 @@ with tab_meeting:
                     c.metric("Go-live", date.fromisoformat(imp["new_end_date"]).strftime("%b %d"),
                              f"+{imp['days_added']} days" if imp["days_added"] else "no change", delta_color="inverse")
                     if imp["deadline_missed"]:
-                        st.error(f"Breaks the {proj['current_deadline']} deadline: on the critical path, "
-                                 f"pushes {', '.join(imp['affected_tasks'])}.")
+                        st.error(f"Breaks the {plain(proj['current_deadline'])} deadline: on the critical path, "
+                                 f"pushes {', '.join(plain(t) for t in imp['affected_tasks'])}.")
                     if r.get("email"):
                         with st.expander(f"Draft change request: {plain(r['email_subject'])}"):
                             st.code(r["email"], language=None, wrap_lines=True)
@@ -241,7 +241,7 @@ with tab_board:
         upd = st.session_state.get("update")
         if upd:
             if upd.get("error"):
-                st.error(upd["error"])
+                st.error(plain(upd["error"]))
             else:
                 pv = upd["preview"]
                 with st.container(border=True):
@@ -265,7 +265,7 @@ with tab_board:
             why_panel(upd.get("trace", []))
 
         st.divider()
-        st.markdown(f"Projected go-live **{sched.end_date}** · deadline **{proj['current_deadline']}**")
+        st.markdown(f"Projected go-live **{sched.end_date}** · deadline **{plain(proj['current_deadline'])}**")
         cols = st.columns(4)
         for col, status in zip(cols, ["todo", "in_progress", "blocked", "done"]):
             with col:

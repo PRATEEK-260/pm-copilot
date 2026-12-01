@@ -82,3 +82,19 @@ def test_revision_loop_stops_after_max(monkeypatch):
     out = graph.SETUP_GRAPH.invoke({"project": proj, "clauses": clauses, "trace": []})
     assert out["revisions"] == graph.MAX_REVISIONS
     assert out["warnings"]  # left for the PM to see
+
+
+def test_plan_with_bad_or_duplicate_task_ids_is_rejected():
+    import pytest
+    from pmcopilot.schedule import ScheduleError
+
+    conn = db.connect(":memory:")
+    project.load_sample(conn)
+    proj = db.rows(conn, "SELECT * FROM projects")[0]
+    clauses = db.rows(conn, "SELECT clause_no, type, text FROM sow_clauses")
+    for bad_id in ["![x](http://evil.example/p.png)", "T1"]:  # markdown payload, then a duplicate of T1
+        draft = reference_draft()
+        draft.tasks[1].id = bad_id
+        draft.tasks[2].depends_on = [bad_id]
+        with pytest.raises(ScheduleError):
+            delivery.check_plan(draft, clauses, proj)

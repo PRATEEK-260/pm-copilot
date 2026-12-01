@@ -1,13 +1,14 @@
 """Delivery Agent: SOW -> plan, approval, board. The LLM breaks the SOW into tasks; code does the dates."""
 
 import json
+import re
 import sqlite3
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import date
 
 from . import db, llm
-from .schedule import Schedule, Task, compute, get_risks, simulate_change, workdays_between
+from .schedule import Schedule, ScheduleError, Task, compute, get_risks, simulate_change, workdays_between
 from .schemas import AddTaskArgs, NoChangeArgs, PlanDraft, ScheduleImpactRequest, ScheduleImpactResponse, UpdateTaskArgs
 
 PLAN_SYSTEM = """You are the Delivery Agent for an IT consultancy project manager.
@@ -35,8 +36,17 @@ def to_tasks(draft: PlanDraft) -> list[Task]:
     return [Task(t.id, t.name, t.estimate_days, t.depends_on, t.phase, t.role) for t in draft.tasks]
 
 
+TASK_ID_RE = re.compile(r"T\d{1,3}")
+
+
 def check_plan(draft: PlanDraft, clauses: list[dict], project: dict) -> tuple[Schedule, list[str]]:
     """Code checks on the LLM's plan. Raises ScheduleError for a broken graph; returns warnings otherwise."""
+    ids = [t.id for t in draft.tasks]
+    bad = [i for i in ids if not TASK_ID_RE.fullmatch(i)]
+    if bad:
+        raise ScheduleError(f"Task ids must look like T1, T2, ...; got {bad}")
+    if len(set(ids)) != len(ids):
+        raise ScheduleError("Task ids must be unique")
     warnings = []
     known = {c["clause_no"]: c["type"] for c in clauses}
     for t in draft.tasks:
