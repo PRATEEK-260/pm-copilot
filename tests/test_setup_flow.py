@@ -51,3 +51,34 @@ def test_plan_citing_excluded_clause_is_flagged():
     draft.tasks[2].sow_clause = "3.1"
     _, warnings = delivery.check_plan(draft, clauses, proj)
     assert any("excluded clause 3.1" in w for w in warnings)
+
+
+def test_overlong_plan_is_revised_until_it_fits(monkeypatch):
+    conn = db.connect(":memory:")
+    project.load_sample(conn)
+    proj = db.rows(conn, "SELECT * FROM projects")[0]
+    clauses = db.rows(conn, "SELECT clause_no, type, text FROM sow_clauses")
+    too_long = reference_draft()
+    too_long.tasks[3].estimate_days = 7  # T4 on the critical path -> 13 days
+    calls = []
+    monkeypatch.setattr(delivery, "draft_plan", lambda *a, **k: too_long)
+    monkeypatch.setattr(delivery, "revise_plan", lambda *a, **k: calls.append(a[4]) or reference_draft())
+
+    out = graph.SETUP_GRAPH.invoke({"project": proj, "clauses": clauses, "trace": []})
+    assert out["revisions"] == 1 and out["warnings"] == []
+    assert any("after the SOW go-live date" in w for w in calls[0])
+
+
+def test_revision_loop_stops_after_max(monkeypatch):
+    conn = db.connect(":memory:")
+    project.load_sample(conn)
+    proj = db.rows(conn, "SELECT * FROM projects")[0]
+    clauses = db.rows(conn, "SELECT clause_no, type, text FROM sow_clauses")
+    bad = reference_draft()
+    bad.tasks[3].estimate_days = 7
+    monkeypatch.setattr(delivery, "draft_plan", lambda *a, **k: bad)
+    monkeypatch.setattr(delivery, "revise_plan", lambda *a, **k: bad)
+
+    out = graph.SETUP_GRAPH.invoke({"project": proj, "clauses": clauses, "trace": []})
+    assert out["revisions"] == graph.MAX_REVISIONS
+    assert out["warnings"]  # left for the PM to see

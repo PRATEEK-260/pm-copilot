@@ -1,0 +1,96 @@
+{
+  "tasks": [
+    {
+      "id": "T1",
+      "name": "Project Kickoff and Environment Alignment",
+      "role": "consultant",
+      "estimate_days": 1.0,
+      "depends_on": [],
+      "phase": "kickoff",
+      "sow_clause": "2.1"
+    },
+    {
+      "id": "T2",
+      "name": "Copilot Studio Environment and Entra ID Auth Setup",
+      "role": "developer",
+      "estimate_days": 1.0,
+      "depends_on": [
+        "T1"
+      ],
+      "phase": "setup",
+      "sow_clause": "2.1"
+    },
+    {
+      "id": "T3",
+      "name": "Connect SharePoint Knowledge Sources",
+      "role": "developer",
+      "estimate_days": 1.0,
+      "depends_on": [
+        "T2"
+      ],
+      "phase": "setup",
+      "sow_clause": "2.2"
+    },
+    {
+      "id": "T4",
+      "name": "Build HR and IT Copilot Topics",
+      "role": "developer",
+      "estimate_days": 3.0,
+      "depends_on": [
+        "T3"
+      ],
+      "phase": "build",
+      "sow_clause": "2.3"
+    },
+    {
+      "id": "T5",
+      "name": "Publish Agent to Microsoft Teams",
+      "role": "developer",
+      "estimate_days": 1.0,
+      "depends_on": [
+        "T4"
+      ],
+      "phase": "build",
+      "sow_clause": "2.4"
+    },
+    {
+      "id": "T6",
+      "name": "Author Admin and End-User Documentation",
+      "role": "consultant",
+      "estimate_days": 1.5,
+      "depends_on": [
+        "T1"
+      ],
+      "phase": "build",
+      "sow_clause": "2.6"
+    },
+    {
+      "id": "T7",
+      "name": "User Acceptance Testing and Defect Remediation",
+      "role": "consultant",
+      "estimate_days": 2.0,
+      "depends_on": [
+        "T5"
+      ],
+      "phase": "uat",
+      "sow_clause": "2.5"
+    },
+    {
+      "id": "T8",
+      "name": "Knowledge Transfer and Go-Live",
+      "role": "consultant",
+      "estimate_days": 1.0,
+      "depends_on": [
+        "T6",
+        "T7"
+      ],
+      "phase": "go_live",
+      "sow_clause": "2.7"
+    }
+  ],
+  "assumptions": [
+    "Client provides access and read permissions to the three SharePoint Online sites by Day 3.",
+    "Client holds required Microsoft 365 and Copilot Studio licences.",
+    "Client nominates UAT testers and ensures their availability during the UAT window."
+  ]
+}

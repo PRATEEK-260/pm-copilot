@@ -15,7 +15,9 @@ DB_PATH = Path(os.getenv("PMC_DB_PATH", DATA_DIR / "pmcopilot.db"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 # Copy the current *stable* Flash model name from Google AI Studio and freeze it before the demo.
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+# Used only when the main model keeps returning 429/503 (overloaded). Empty = no fallback.
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
 
 # Safe mode: replay cached LLM outputs only, never call the API.
 SAFE_MODE = os.getenv("PMC_SAFE_MODE", "0") == "1"

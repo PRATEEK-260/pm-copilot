@@ -1,6 +1,6 @@
 """LangGraph orchestrator. Both agents run as nodes over one shared project state.
 
-Today: the setup flow (SOW -> plan draft -> code checks). Approval stays with the PM in the UI.
+Today: the setup flow (SOW -> plan draft -> code checks -> revise, at most MAX_REVISIONS times). Approval stays with the PM in the UI.
 Next: the meeting flow (transcript -> minutes + requests -> scope verdicts -> estimates -> schedule impact -> change request).
 """
 
@@ -20,7 +20,11 @@ class SetupState(TypedDict, total=False):
     schedule: Any  # Schedule
     warnings: list[str]
     error: str
+    revisions: int
     trace: list[dict]
+
+
+MAX_REVISIONS = 2
 
 
 def _tool(trace: list, name: str, started: float, **detail) -> None:
@@ -48,8 +52,24 @@ def check_plan_node(state: SetupState) -> SetupState:
     return {"schedule": sched, "warnings": warnings, "trace": trace}
 
 
+def revise_plan_node(state: SetupState) -> SetupState:
+    trace = state.get("trace", [])
+    try:
+        draft = delivery.revise_plan(state["clauses"], state["project"], state["draft"], state["schedule"],
+                                     state["warnings"], trace=trace)
+    except Exception as e:
+        return {"error": f"Plan revision failed: {e}", "trace": trace}
+    return {"draft": draft, "revisions": state.get("revisions", 0) + 1, "trace": trace}
+
+
 def _after_draft(state: SetupState) -> str:
     return END if state.get("error") else "check_plan"
+
+
+def _after_check(state: SetupState) -> str:
+    if state.get("error") or not state.get("warnings") or state.get("revisions", 0) >= MAX_REVISIONS:
+        return END  # remaining warnings go to the PM
+    return "revise_plan"
 
 
 def build_setup_graph():
@@ -57,8 +77,10 @@ def build_setup_graph():
     g.add_node("draft_plan", draft_plan_node)
     g.add_node("check_plan", check_plan_node)
     g.add_edge(START, "draft_plan")
+    g.add_node("revise_plan", revise_plan_node)
     g.add_conditional_edges("draft_plan", _after_draft, ["check_plan", END])
-    g.add_edge("check_plan", END)
+    g.add_conditional_edges("check_plan", _after_check, ["revise_plan", END])
+    g.add_conditional_edges("revise_plan", _after_draft, ["check_plan", END])
     return g.compile()
 
 

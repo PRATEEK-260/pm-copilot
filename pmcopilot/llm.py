@@ -31,8 +31,10 @@ def _get_client():
         if not config.GEMINI_API_KEY:
             raise LLMUnavailable("GEMINI_API_KEY is not set. Add it to .env, or turn on safe mode.")
         from google import genai
+        from google.genai import types
 
-        _client = genai.Client(api_key=config.GEMINI_API_KEY)
+        # v1beta: system instructions and JSON-schema output are not enabled on v1.
+        _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=types.HttpOptions(api_version="v1beta"))
     return _client
 
 
@@ -70,26 +72,53 @@ def generate_json(
     for attempt in range(1, MAX_RETRIES + 2):
         if last_error:
             contents = f"{prompt}\n\nYour previous answer was invalid: {last_error}\nReturn corrected JSON only."
-        resp = client.models.generate_content(
-            model=config.GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system or None,
-                response_mime_type="application/json",
-                response_schema=schema,
-                temperature=0,
-            ),
+        resp, model_used = _call_with_backoff(
+            lambda model: client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system or None,
+                    response_mime_type="application/json",
+                    # Full JSON Schema: keeps Pydantic constraints (gt, max_length, ...) that response_schema rejects.
+                    response_json_schema=schema.model_json_schema(),
+                    temperature=0,
+                ),
+            )
         )
         try:
-            result = schema.model_validate_json(resp.text or "")
+            result = schema.model_validate_json((resp.text if resp else "") or "")
         except ValidationError as e:
             last_error = str(e)[:800]
             continue
         config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(result.model_dump_json(indent=2))
-        _record(trace, step, schema, started, source=config.GEMINI_MODEL, attempts=attempt)
+        _record(trace, step, schema, started, source=model_used, attempts=attempt)
         return result
     raise ValueError(f"LLM output for '{step}' failed validation after {MAX_RETRIES + 1} attempts: {last_error}")
+
+
+TRANSIENT_CODES = {429, 500, 503}  # rate limit, server error, model overloaded
+BACKOFF_SECONDS = (2, 5)
+
+
+def _call_with_backoff(call):
+    """Retry transient errors on the main model, then on the fallback model. Returns (response, model used)."""
+    from google.genai import errors
+
+    models = [m for m in (config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL) if m]
+    for i, model in enumerate(models):
+        for wait in (*BACKOFF_SECONDS, None):
+            try:
+                return call(model), model
+            except errors.APIError as e:
+                if e.code not in TRANSIENT_CODES:
+                    raise
+                if wait is None:
+                    if i == len(models) - 1:
+                        raise
+                    break
+                time.sleep(wait)
+    raise LLMUnavailable("No model configured")
 
 
 def _record(trace: list | None, step: str, schema: type[BaseModel], started: float, source: str, attempts: int) -> None:
