@@ -136,6 +136,25 @@ def interpret_update(text: str, tasks: list[Task], sched: Schedule, today: date,
                                    step="interpret_update", trace=trace)
 
 
+ROLES = {"consultant", "developer"}
+PHASES = {"kickoff", "setup", "build", "uat", "go_live"}
+MAX_TASK_NAME = 120
+
+
+def _bad_new_task(a: dict) -> str | None:
+    """New task fields come from LLM output, so code checks them before they reach the board."""
+    name = a["name"].strip()
+    if not name or len(name) > MAX_TASK_NAME:
+        return f"task name must be 1-{MAX_TASK_NAME} characters"
+    if any(ch in name for ch in "<>`[]") or not name.isprintable():
+        return "task name contains markup or control characters"
+    if a["role"] not in ROLES:
+        return f"unknown role {a['role']!r}"
+    if a["phase"] not in PHASES:
+        return f"unknown phase {a['phase']!r}"
+    return None
+
+
 def apply_calls(tasks: list[Task], calls: list[dict]) -> tuple[list[Task], list[str], list[str]]:
     """Run the tool calls on a copy of the plan. Code validates every call. Returns (new plan, changes, rejected)."""
     plan = deepcopy(tasks)
@@ -162,6 +181,9 @@ def apply_calls(tasks: list[Task], calls: list[dict]) -> tuple[list[Task], list[
                 t.estimate_days = a["estimate_days"]
         elif call["name"] == "add_task":
             unknown = [d for d in a["depends_on"] if d not in by_id]
+            if problem := _bad_new_task(a):
+                rejected.append(f"add_task: {problem}")
+                continue
             if unknown:
                 rejected.append(f"add_task {a['name']}: unknown dependencies {unknown}")
                 continue

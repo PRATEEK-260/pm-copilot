@@ -55,3 +55,15 @@ def test_preview_saves_nothing_and_apply_saves(monkeypatch):
     assert (t4.status, t4.blocked_reason) == ("blocked", "Waiting for content owner")
     assert db.rows(conn, "SELECT action FROM audit_log")[-1]["action"] == "plan.update_applied"
     assert db.rows(conn, "SELECT status FROM proposals")[0]["status"] == "approved"
+
+
+def test_add_task_with_markup_or_bad_fields_is_rejected():
+    base = {"estimate_days": 1, "depends_on": ["T8"]}
+    calls = [
+        {"name": "add_task", "args": {**base, "name": "<img src=x onerror=alert(1)>", "role": "developer", "phase": "build"}},
+        {"name": "add_task", "args": {**base, "name": "x" * 200, "role": "developer", "phase": "build"}},
+        {"name": "add_task", "args": {**base, "name": "Extra review", "role": "hacker", "phase": "build"}},
+        {"name": "add_task", "args": {**base, "name": "Extra review", "role": "consultant", "phase": "later"}},
+    ]
+    pv = delivery.preview_update(reference_plan(), calls, START, DEADLINE, TODAY)
+    assert len(pv["rejected"]) == 4 and len(pv["plan"]) == 8

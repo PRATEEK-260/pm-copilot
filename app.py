@@ -178,8 +178,9 @@ with tab_board:
                 for t in tasks:
                     if t.status == status:
                         crit = " · critical" if sched.times[t.id].critical else ""
-                        st.markdown(f"`{t.id}` {t.name}  \n<small>{sched.times[t.id].start_date} → "
-                                    f"{sched.times[t.id].end_date}{crit}</small>", unsafe_allow_html=True)
+                        # Task names can come from LLM output: render as plain text, never markdown or HTML.
+                        st.text(f"{t.id} {t.name}")
+                        st.caption(f"{sched.times[t.id].start_date} → {sched.times[t.id].end_date}{crit}")
         risks = get_risks(tasks, sched, date.fromisoformat(proj["current_deadline"]), today=config.TODAY)
         st.subheader("Risks")
         if not risks:
