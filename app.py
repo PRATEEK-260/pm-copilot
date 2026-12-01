@@ -7,10 +7,12 @@ import pandas as pd
 import streamlit as st
 
 from pmcopilot import config, db, delivery, project
-from pmcopilot.graph import SETUP_GRAPH
+from pmcopilot.graph import SETUP_GRAPH, UPDATE_GRAPH
 from pmcopilot.schedule import compute, get_risks
 
 st.set_page_config(page_title="PM Copilot", page_icon="🧭", layout="wide")
+
+SAMPLE_UPDATE = "Kickoff and environment setup are done. SharePoint access is blocked until the client's IT approves permissions."
 
 
 @st.cache_resource
@@ -32,6 +34,7 @@ with st.sidebar:
     st.caption("Delivery Agent + Scope Guard")
     st.markdown(f"**{proj['name']}**  \n{proj['client']}")
     st.markdown(f"Start **{proj['start_date']}** · Go-live **{proj['current_deadline']}**")
+    st.caption(f"Today: {config.TODAY}")
     if proj["current_deadline"] != proj["original_deadline"]:
         st.warning(f"Moved from {proj['original_deadline']}")
     st.divider()
@@ -59,6 +62,8 @@ def why_panel(trace: list[dict]):
             if s["kind"] == "llm":
                 st.markdown(f"{i}. **LLM** `{s['step']}` → schema `{s['schema']}` · {s['source']} · "
                             f"{s['attempts']} attempt(s) · {s['ms']} ms")
+            elif s["kind"] == "tool_call":
+                st.markdown(f"{i}. **Tool call** `{s['step']}` · {s['args']}")
             else:
                 extra = {k: v for k, v in s.items() if k not in ("kind", "step", "ms")}
                 st.markdown(f"{i}. **Code** `{s['step']}` · {s['ms']} ms · {extra}")
@@ -131,6 +136,40 @@ with tab_board:
         st.info("No approved plan yet. Draft and approve one in tab 1.")
     else:
         sched = compute(tasks, date.fromisoformat(proj["start_date"]))
+
+        st.subheader("Delivery Agent: plain-English update")
+        update_text = st.text_input("What changed?", SAMPLE_UPDATE)
+        if st.button("Send update", type="primary"):
+            with st.spinner("Delivery Agent is updating the plan..."):
+                st.session_state.update = UPDATE_GRAPH.invoke(
+                    {"text": update_text, "project": proj, "tasks": tasks, "today": config.TODAY, "trace": []})
+        upd = st.session_state.get("update")
+        if upd:
+            if upd.get("error"):
+                st.error(upd["error"])
+            else:
+                pv = upd["preview"]
+                with st.container(border=True):
+                    st.markdown("**Proposed changes** (not saved yet)")
+                    for c in pv["changes"]:
+                        st.markdown(f"- {c}")
+                    for r in pv["rejected"]:
+                        st.warning(f"Rejected by code checks: {r}")
+                    moved = "unchanged" if pv["end_after"] == pv["end_before"] else f"{pv['end_before']} → **{pv['end_after']}**"
+                    st.markdown(f"Projected go-live: {moved}")
+                    for r in pv["new_risks"]:
+                        (st.error if r["level"] == "HIGH" else st.warning)(f"New risk · **{r['level']}** · {r['text']}")
+                    a, b = st.columns(2)
+                    if a.button("✅ Apply to board"):
+                        delivery.save_update(conn, pid, update_text, upd["calls"], tasks, pv["plan"])
+                        del st.session_state["update"]
+                        st.rerun()
+                    if b.button("Discard"):
+                        del st.session_state["update"]
+                        st.rerun()
+            why_panel(upd.get("trace", []))
+
+        st.divider()
         st.markdown(f"Projected go-live **{sched.end_date}** · deadline **{proj['current_deadline']}**")
         cols = st.columns(4)
         for col, status in zip(cols, ["todo", "in_progress", "blocked", "done"]):
@@ -141,7 +180,7 @@ with tab_board:
                         crit = " · critical" if sched.times[t.id].critical else ""
                         st.markdown(f"`{t.id}` {t.name}  \n<small>{sched.times[t.id].start_date} → "
                                     f"{sched.times[t.id].end_date}{crit}</small>", unsafe_allow_html=True)
-        risks = get_risks(tasks, sched, date.fromisoformat(proj["current_deadline"]), today=date.today())
+        risks = get_risks(tasks, sched, date.fromisoformat(proj["current_deadline"]), today=config.TODAY)
         st.subheader("Risks")
         if not risks:
             st.success("No risks flagged.")

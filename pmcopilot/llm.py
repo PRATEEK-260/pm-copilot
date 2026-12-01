@@ -34,7 +34,7 @@ def _get_client():
         from google.genai import types
 
         # v1beta: system instructions and JSON-schema output are not enabled on v1.
-        _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=types.HttpOptions(api_version="v1beta"))
+        _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=types.HttpOptions(api_version="v1beta", timeout=REQUEST_TIMEOUT_MS))
     return _client
 
 
@@ -59,7 +59,7 @@ def generate_json(
 
     if cache_file.exists():
         result = schema.model_validate_json(cache_file.read_text())
-        _record(trace, step, schema, started, source="cache", attempts=0)
+        _record(trace, step, schema.__name__, started, source="cache", attempts=0)
         return result
     if safe_mode:
         raise LLMUnavailable(f"Safe mode is on and there is no cached output for step '{step}'. Run it once online first.")
@@ -92,42 +92,130 @@ def generate_json(
             continue
         config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(result.model_dump_json(indent=2))
-        _record(trace, step, schema, started, source=model_used, attempts=attempt)
+        _record(trace, step, schema.__name__, started, source=model_used, attempts=attempt)
         return result
     raise ValueError(f"LLM output for '{step}' failed validation after {MAX_RETRIES + 1} attempts: {last_error}")
 
 
-TRANSIENT_CODES = {429, 500, 503}  # rate limit, server error, model overloaded
+def generate_tool_calls(
+    prompt: str,
+    tools: dict[str, tuple[str, type[BaseModel]]],
+    *,
+    system: str = "",
+    step: str = "tools",
+    trace: list | None = None,
+    safe_mode: bool | None = None,
+    thinking_level: str | None = "LOW",
+) -> list[dict]:
+    """Function calling. `tools` maps name -> (description, args model). The model must call at least one tool.
+
+    Returns [{"name": ..., "args": {...}}] with args validated against each tool's model. Code executes them, never the LLM.
+    Calls to unknown tools or with invalid args are retried with the error, like generate_json.
+    Thinking defaults to LOW: mapping a sentence to tools is simple, and it halves latency.
+    """
+    safe_mode = config.SAFE_MODE if safe_mode is None else safe_mode
+    spec = {name: [desc, model.model_json_schema()] for name, (desc, model) in tools.items()}
+    key = hashlib.sha256(json.dumps([config.GEMINI_MODEL, system, prompt, spec], sort_keys=True).encode()).hexdigest()[:24]
+    cache_file = config.CACHE_DIR / f"{step}-{key}.json"
+    started = time.perf_counter()
+    label = "tools: " + ", ".join(tools)
+
+    if cache_file.exists():
+        calls = json.loads(cache_file.read_text())
+        _record(trace, step, label, started, source="cache", attempts=0)
+        return calls
+    if safe_mode:
+        raise LLMUnavailable(f"Safe mode is on and there is no cached output for step '{step}'. Run it once online first.")
+
+    from google.genai import types
+
+    client = _get_client()
+    declarations = [
+        types.FunctionDeclaration(name=name, description=desc, parameters_json_schema=model.model_json_schema())
+        for name, (desc, model) in tools.items()
+    ]
+    contents = prompt
+    last_error = ""
+    for attempt in range(1, MAX_RETRIES + 2):
+        if last_error:
+            contents = f"{prompt}\n\nYour previous tool calls were invalid: {last_error}\nCall the tools again correctly."
+        resp, model_used = _call_with_backoff(
+            lambda model: client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system or None,
+                    tools=[types.Tool(function_declarations=declarations)],
+                    tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="ANY")),
+                    thinking_config=types.ThinkingConfig(thinking_level=thinking_level) if thinking_level else None,
+                    temperature=0,
+                ),
+            )
+        )
+        calls, errors_found = [], []
+        for fc in (resp.function_calls if resp else None) or []:
+            if fc.name not in tools:
+                errors_found.append(f"unknown tool {fc.name}")
+                continue
+            try:
+                args = tools[fc.name][1].model_validate(fc.args or {})
+            except ValidationError as e:
+                errors_found.append(f"{fc.name}: {str(e)[:400]}")
+                continue
+            calls.append({"name": fc.name, "args": args.model_dump(exclude_none=True)})
+        if not calls and not errors_found:
+            errors_found.append("no tool was called")
+        if errors_found:
+            last_error = "; ".join(errors_found)
+            continue
+        config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(calls, indent=2))
+        _record(trace, step, label, started, source=model_used, attempts=attempt)
+        return calls
+    raise ValueError(f"Tool calls for '{step}' failed validation after {MAX_RETRIES + 1} attempts: {last_error}")
+
+
+TRANSIENT_CODES = {429, 500, 503, 504}  # rate limit, server error, model overloaded, server deadline
 BACKOFF_SECONDS = (2, 5)
+REQUEST_TIMEOUT_MS = 60_000  # a hung request is retried instead of freezing the demo
+PRIMARY_COOLDOWN_SECONDS = 600  # after the main model fails, use the fallback first for this long
+
+_primary_down_until = 0.0
 
 
 def _call_with_backoff(call):
-    """Retry transient errors on the main model, then on the fallback model. Returns (response, model used)."""
+    """Retry transient errors and timeouts on the main model, then on the fallback. Returns (response, model used)."""
+    global _primary_down_until
+    import httpx
     from google.genai import errors
 
     models = [m for m in (config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL) if m]
+    if len(models) == 2 and time.monotonic() < _primary_down_until:
+        models.reverse()
     for i, model in enumerate(models):
         for wait in (*BACKOFF_SECONDS, None):
             try:
                 return call(model), model
-            except errors.APIError as e:
-                if e.code not in TRANSIENT_CODES:
+            except (errors.APIError, httpx.TimeoutException) as e:
+                if isinstance(e, errors.APIError) and e.code not in TRANSIENT_CODES:
                     raise
                 if wait is None:
                     if i == len(models) - 1:
                         raise
+                    if model == config.GEMINI_MODEL:
+                        _primary_down_until = time.monotonic() + PRIMARY_COOLDOWN_SECONDS
                     break
                 time.sleep(wait)
     raise LLMUnavailable("No model configured")
 
 
-def _record(trace: list | None, step: str, schema: type[BaseModel], started: float, source: str, attempts: int) -> None:
+def _record(trace: list | None, step: str, schema: str, started: float, source: str, attempts: int) -> None:
     if trace is not None:
         trace.append(
             {
                 "kind": "llm",
                 "step": step,
-                "schema": schema.__name__,
+                "schema": schema,
                 "source": source,
                 "attempts": attempts,
                 "ms": round((time.perf_counter() - started) * 1000),

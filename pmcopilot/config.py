@@ -1,6 +1,7 @@
 """Paths and settings. Secrets come from .env, never from code."""
 
 import os
+from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,3 +24,7 @@ GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
 SAFE_MODE = os.getenv("PMC_SAFE_MODE", "0") == "1"
 
 HOURS_PER_DAY = 8
+
+# The app's "today". Pin it for the demo (e.g. 2026-12-09, the sample meeting date) so the story is consistent
+# and cached agent outputs replay; empty = the real date.
+TODAY = date.fromisoformat(os.environ["PMC_TODAY"]) if os.getenv("PMC_TODAY") else date.today()

@@ -5,12 +5,13 @@ Next: the meeting flow (transcript -> minutes + requests -> scope verdicts -> es
 """
 
 import time
+from datetime import date
 from typing import Any, Required, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from . import delivery
-from .schedule import ScheduleError
+from .schedule import ScheduleError, compute
 
 
 class SetupState(TypedDict, total=False):
@@ -85,3 +86,56 @@ def build_setup_graph():
 
 
 SETUP_GRAPH = build_setup_graph()
+
+
+# ---------- plain-English update flow: interpret (LLM tool calls) -> preview (code). The PM applies it in the UI. ----------
+
+class UpdateState(TypedDict, total=False):
+    text: Required[str]
+    project: Required[dict]
+    tasks: Required[list]  # list[Task]
+    today: Required[Any]  # date
+    calls: list[dict]
+    preview: dict
+    error: str
+    trace: list[dict]
+
+
+def interpret_update_node(state: UpdateState) -> UpdateState:
+    trace = state.get("trace", [])
+    sched = compute(state["tasks"], date.fromisoformat(state["project"]["start_date"]))
+    try:
+        calls = delivery.interpret_update(state["text"], state["tasks"], sched, state["today"], trace=trace)
+    except Exception as e:
+        return {"error": f"Could not interpret the update: {e}", "trace": trace}
+    for c in calls:
+        trace.append({"kind": "tool_call", "step": c["name"], "ms": 0, "args": c["args"]})
+    return {"calls": calls, "trace": trace}
+
+
+def preview_update_node(state: UpdateState) -> UpdateState:
+    trace = state.get("trace", [])
+    started = time.perf_counter()
+    p = state["project"]
+    preview = delivery.preview_update(state["tasks"], state.get("calls", []), date.fromisoformat(p["start_date"]),
+                                      date.fromisoformat(p["current_deadline"]), state["today"])
+    _tool(trace, "critical_path + get_risks", started, end_after=str(preview["end_after"]),
+          new_risks=len(preview["new_risks"]), rejected=len(preview["rejected"]))
+    return {"preview": preview, "trace": trace}
+
+
+def _after_interpret(state: UpdateState) -> str:
+    return END if state.get("error") else "preview_update"
+
+
+def build_update_graph():
+    g = StateGraph(UpdateState)
+    g.add_node("interpret_update", interpret_update_node)
+    g.add_node("preview_update", preview_update_node)
+    g.add_edge(START, "interpret_update")
+    g.add_conditional_edges("interpret_update", _after_interpret, ["preview_update", END])
+    g.add_edge("preview_update", END)
+    return g.compile()
+
+
+UPDATE_GRAPH = build_update_graph()
