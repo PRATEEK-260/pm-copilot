@@ -8,7 +8,9 @@ from dataclasses import asdict
 from datetime import date
 
 from . import db, llm
-from .schedule import Schedule, ScheduleError, Task, compute, get_risks, simulate_change, workdays_between
+from .schedule import (
+    Schedule, ScheduleError, Task, compute, get_risks, hours_to_days, insert_task, simulate_change, workdays_between,
+)
 from .schemas import AddTaskArgs, NoChangeArgs, PlanDraft, ScheduleImpactRequest, ScheduleImpactResponse, UpdateTaskArgs
 
 PLAN_SYSTEM = """You are the Delivery Agent for an IT consultancy project manager.
@@ -263,3 +265,45 @@ def ask_schedule_impact(tasks: list[Task], project: dict, req: ScheduleImpactReq
         name=req.request, hours=req.estimated_hours, role=req.role_needed, insert_before_phase=req.insert_before_phase,
     )
     return ScheduleImpactResponse(**{k: r[k] for k in ScheduleImpactResponse.model_fields})
+
+
+# ---------- change request lifecycle: the client's answer ----------
+
+def client_decision(conn: sqlite3.Connection, project_id: int, cr_id: int, approved: bool, recorded_by: str = "PM") -> dict:
+    """Approved: the Delivery Agent adds the work to the plan and moves the official deadline.
+    Declined: logged, so the same request can't creep back in unnoticed."""
+    cr = db.rows(conn, "SELECT * FROM change_requests WHERE id = ? AND project_id = ?", (cr_id, project_id))[0]
+    if cr["status"] != "sent":
+        raise ValueError(f"Change request {cr_id} is {cr['status']}, not awaiting the client")
+    if not approved:
+        conn.execute("UPDATE change_requests SET status = 'declined' WHERE id = ?", (cr_id,))
+        conn.commit()
+        db.audit(conn, recorded_by, "change_request.declined_by_client", after={"cr_id": cr_id})
+        return {"status": "declined"}
+
+    req_ids = [i for i in json.loads(cr["request_ids"]) if i is not None]
+    req = db.rows(conn, "SELECT * FROM requests WHERE id = ?", (req_ids[0],))[0] if req_ids else {}
+    card = db.rows(conn, "SELECT * FROM rate_card WHERE work_type = ?", (req.get("work_type"),))
+    if not card:
+        raise ValueError("Change request has no rate-card work type, so the PM must plan it by hand")
+    w = card[0]
+    project = db.rows(conn, "SELECT * FROM projects WHERE id = ?", (project_id,))[0]
+    tasks = load_tasks(conn, project_id)
+    next_n = max((int(t.id[1:]) for t in tasks if t.id[1:].isdigit()), default=0) + 1
+    hours = (cr["hours_min"] + cr["hours_max"]) / 2
+    new = Task(f"T{next_n}", f"CR-{cr_id}: {w['description']}", hours_to_days(hours), [], "change", w["role"])
+    plan = insert_task(tasks, new, w["insert_before"])
+    sched = compute(plan, date.fromisoformat(project["start_date"]))
+
+    conn.execute("INSERT INTO tasks (id, project_id, name, role, phase, estimate_days) VALUES (?,?,?,?,?,?)",
+                 (new.id, project_id, new.name, new.role, new.phase, new.estimate_days))
+    conn.execute("DELETE FROM dependencies WHERE project_id = ?", (project_id,))
+    conn.executemany("INSERT INTO dependencies (project_id, task_id, depends_on_id) VALUES (?,?,?)",
+                     [(project_id, t.id, d) for t in plan for d in t.depends_on])
+    conn.execute("UPDATE projects SET current_deadline = ? WHERE id = ?", (sched.end_date.isoformat(), project_id))
+    conn.execute("UPDATE change_requests SET status = 'approved' WHERE id = ?", (cr_id,))
+    conn.commit()
+    db.audit(conn, recorded_by, "change_request.approved_by_client",
+             before={"deadline": project["current_deadline"]},
+             after={"cr_id": cr_id, "task": new.id, "deadline": sched.end_date.isoformat()})
+    return {"status": "approved", "task": new.id, "new_deadline": sched.end_date.isoformat()}

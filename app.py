@@ -1,24 +1,22 @@
 """PM Copilot: Streamlit front end. Run with: uv run streamlit run app.py"""
 
 import os
-import re
 from datetime import date
 
 import pandas as pd
 import streamlit as st
 
-from pmcopilot import config, db, delivery, project, scope
+from pmcopilot import config, db, delivery, project, report, scope
+from pmcopilot.demo import SAMPLE_UPDATE
+from pmcopilot.safe import plain
 from pmcopilot.graph import MEETING_GRAPH, SETUP_GRAPH, UPDATE_GRAPH
 from pmcopilot.schedule import compute, get_risks
 
 st.set_page_config(page_title="PM Copilot", page_icon="🧭", layout="wide")
 
-SAMPLE_UPDATE = "Kickoff and environment setup are done. SharePoint access is blocked until the client's IT approves permissions."
 
-
-def plain(text) -> str:
-    """Escape markdown so LLM- or transcript-derived text can never inject links, images or HTML."""
-    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~])", r"\\\1", str(text))
+def money(v: float) -> str:
+    return f"{v:,.0f}" if v < 1000 else f"{v / 1000:.1f}k"
 
 
 @st.cache_resource
@@ -43,6 +41,9 @@ with st.sidebar:
     st.caption(f"Today: {config.TODAY}")
     if proj["current_deadline"] != proj["original_deadline"]:
         st.warning(f"Moved from {plain(proj['original_deadline'])}")
+    mg = report.margin(conn, pid)
+    st.metric("Margin protected", f"${money(mg['value_min'])}–{money(mg['value_max'])}" if mg["change_requests"] else "$0",
+              help="Out-of-scope work caught and priced in change requests, at the project's rates.")
     st.divider()
     safe = st.toggle("Demo safe mode", value=config.SAFE_MODE, help="Replay saved agent outputs; never call the API.")
     config.SAFE_MODE = safe
@@ -59,11 +60,8 @@ with st.sidebar:
         st.session_state.clear()
         st.rerun()
 
-tab_setup, tab_meeting, tab_board, tab_audit = st.tabs(["1 · Plan from SOW", "2 · Meeting", "3 · Board", "Audit log"])
-
-
-def money(v: float) -> str:
-    return f"{v:,.0f}" if v < 1000 else f"{v / 1000:.1f}k"
+tab_setup, tab_meeting, tab_board, tab_status, tab_audit = st.tabs(
+    ["1 · Plan from SOW", "2 · Meeting", "3 · Board", "4 · Status", "Audit log"])
 
 
 def why_panel(trace: list[dict]):
@@ -282,6 +280,87 @@ with tab_board:
             st.success("No risks flagged.")
         for r in risks:
             (st.error if r["level"] == "HIGH" else st.warning)(f"**{r['level']}** · {plain(r["text"])}")
+
+# ---------- 4. Status ----------
+RAG_ICON = {"Red": "🔴", "Amber": "🟠", "Green": "🟢"}
+
+with tab_status:
+    mg = report.margin(conn, pid)
+    st.subheader("Margin protected")
+    a, b = st.columns(2)
+    a.metric("Requests caught", mg["requests_caught"], help="Out-of-scope client requests found in meetings")
+    b.metric("Value priced", f"${money(mg['value_min'])}–{money(mg['value_max'])}" if mg["change_requests"] else "$0",
+             help="Unpaid work that went into change requests instead")
+    c, d = st.columns(2)
+    c.metric("Hours", f"{mg['hours_min']:g}–{mg['hours_max']:g}" if mg["change_requests"] else "0")
+    d.metric("Client approved", f"{mg['approved']} of {mg['change_requests']}")
+
+    crs = db.rows(conn, "SELECT c.*, r.text AS request FROM change_requests c LEFT JOIN requests r "
+                        "ON r.id = json_extract(c.request_ids, '$[0]') WHERE c.project_id = ? ORDER BY c.id", (pid,))
+    if crs:
+        st.markdown("#### Change requests")
+        for cr in crs:
+            with st.container(border=True):
+                left, right = st.columns([3, 2])
+                left.markdown(f"**CR-{cr['id']}** · {plain(cr['request'] or '')}  \n"
+                              f"${money(cr['cost_min'])}–{money(cr['cost_max'])} · +{cr['days_added']} days · "
+                              f"status **{cr['status']}**")
+                if cr["status"] == "sent":
+                    x, y = right.columns(2)
+                    if x.button("Client approved", key=f"cr_ok_{cr['id']}",
+                                help="The Delivery Agent adds the work to the plan and moves the official deadline."):
+                        res = delivery.client_decision(conn, pid, cr["id"], approved=True)
+                        st.toast(f"Added {res['task']}; go-live is now {res['new_deadline']}")
+                        st.rerun()
+                    if y.button("Client declined", key=f"cr_no_{cr['id']}"):
+                        delivery.client_decision(conn, pid, cr["id"], approved=False)
+                        st.rerun()
+
+    st.divider()
+    st.subheader("Delivery Agent: weekly status report")
+    if not delivery.load_tasks(conn, pid):
+        st.info("Approve a plan in tab 1 first.")
+    elif st.button("Generate status report", type="primary"):
+        trace: list = []
+        facts = report.status_facts(conn, pid, config.TODAY)
+        try:
+            with st.spinner("Delivery Agent is writing the report..."):
+                st.session_state.report = {"facts": facts, "narrative": report.write_narrative(facts, trace=trace),
+                                           "trace": trace}
+        except Exception as e:
+            st.session_state.report = {"error": str(e), "trace": trace}
+
+    rp = st.session_state.get("report")
+    if rp and rp.get("error"):
+        st.error(plain(rp["error"]))
+    elif rp:
+        f, n = rp["facts"], rp["narrative"]
+        with st.container(border=True):
+            st.markdown(f"### {RAG_ICON[f['rag']]} {f['rag']} · {plain(n.headline)}")
+            st.markdown(plain(n.summary))
+            a, b, c = st.columns(3)
+            a.metric("Go-live (agreed)", f["deadline"])
+            b.metric("Go-live (projected)", f["projected_end"])
+            c.metric("Tasks done", f"{len(f['tasks']['done'])} of {sum(len(v) for v in f['tasks'].values())}")
+            for r in f["risks"]:
+                (st.error if r["level"] == "HIGH" else st.warning)(f"**{r['level']}** · {plain(r['text'])}")
+            if f["change_requests"]:
+                st.markdown("**Change requests**")
+                st.dataframe(pd.DataFrame(f["change_requests"]), hide_index=True, width="stretch")
+            if f["needs_pm_decision"]:
+                st.markdown("**Open scope questions**")
+                for u in f["needs_pm_decision"]:
+                    st.markdown(f"- {plain(u['text'])} (raised by {plain(u['speaker'])})")
+            st.markdown("**Next steps**")
+            for x in n.next_steps:
+                st.markdown(f"- {plain(x)}")
+            if n.asks_of_client:
+                st.markdown("**What we need from the client**")
+                for x in n.asks_of_client:
+                    st.markdown(f"- {plain(x)}")
+        st.download_button("Download report (.md)", report.render_markdown(f, n),
+                           file_name=f"status-{f['today']}.md", mime="text/markdown")
+        why_panel(rp.get("trace", []))
 
 # ---------- audit ----------
 with tab_audit:

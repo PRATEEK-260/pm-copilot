@@ -1,0 +1,14 @@
+{
+  "headline": "The project is currently at risk due to critical permissions blocking the connection of knowledge sources.",
+  "summary": "We have completed initial environment and authentication setup, but progress is halted on connecting knowledge sources while awaiting permissions from the client IT team. Because this task is on the critical path, resolving the access blocker is required immediately to stay on schedule. In parallel, a change request for IT service integration remains open for review.",
+  "next_steps": [
+    "Follow up with client IT to secure required SharePoint read permissions",
+    "Prepare HR and IT topic structures ahead of data source connection",
+    "Review open change request implications on scope"
+  ],
+  "asks_of_client": [
+    "Rahul to provide the list of SharePoint sites",
+    "Rahul to grant read access to the specified SharePoint sites to the project team",
+    "Client sponsor to review and decide on pending Change Request 1 regarding ServiceNow integration"
+  ]
+}

@@ -51,6 +51,7 @@ def generate_json(
     step: str = "llm",
     trace: list | None = None,
     safe_mode: bool | None = None,
+    thinking_level: str | None = None,
 ) -> T:
     safe_mode = config.SAFE_MODE if safe_mode is None else safe_mode
     key = _cache_key(system, prompt, schema)
@@ -81,6 +82,7 @@ def generate_json(
                     response_mime_type="application/json",
                     # Full JSON Schema: keeps Pydantic constraints (gt, max_length, ...) that response_schema rejects.
                     response_json_schema=schema.model_json_schema(),
+                    thinking_config=types.ThinkingConfig(thinking_level=thinking_level) if thinking_level else None,
                     temperature=0,
                 ),
             )
