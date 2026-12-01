@@ -1,0 +1,73 @@
+{
+  "title": "Knowledge Base Copilot",
+  "client": "Meridian Care",
+  "client_contact": "Priya",
+  "summary": "We will build a Knowledge Base Copilot in Copilot Studio connected to three SharePoint sites and publish it to Microsoft Teams to handle HR and IT queries.",
+  "in_scope": [
+    {
+      "text": "Connect three SharePoint sites as knowledge sources",
+      "source_quote": "HR has two sites and IT has one, so three sites in total."
+    },
+    {
+      "text": "Build the Copilot in Copilot Studio and publish it to Teams for all staff",
+      "source_quote": "We'd build it in Copilot Studio, connect those three SharePoint sites as knowledge sources and publish it to Teams for all staff."
+    },
+    {
+      "text": "Implement Entra ID sign-in",
+      "source_quote": "Sign-in has to go through Entra ID, our security team will insist on that."
+    },
+    {
+      "text": "Build around 25 topics across HR and IT",
+      "source_quote": "We'd build around 25 topics across HR and IT."
+    },
+    {
+      "text": "Conduct one round of user acceptance testing with client-nominated testers and fix issues found",
+      "source_quote": "one round of user acceptance testing with testers you nominate, and we fix what they find."
+    },
+    {
+      "text": "Write an admin guide and a quick-start guide for staff",
+      "source_quote": "We'll also write an admin guide and a quick-start guide for staff."
+    },
+    {
+      "text": "Knowledge transfer to the client team; format and number of sessions to be agreed during the project",
+      "source_quote": "Not sure yet if that's one workshop, a few sessions or a recording."
+    }
+  ],
+  "exclusions": [
+    {
+      "text": "ServiceNow ticket integration",
+      "source_quote": "Eventually I'd love it to raise ServiceNow tickets, but that's not for this phase."
+    },
+    {
+      "text": "Multilingual support (English only)",
+      "source_quote": "So English only for now."
+    },
+    {
+      "text": "Usage reporting dashboards",
+      "source_quote": "No dashboards this time."
+    },
+    {
+      "text": "Rewriting documents or content creation",
+      "source_quote": "rewriting your documents is not part of our work."
+    }
+  ],
+  "assumptions": [
+    {
+      "text": "The client will provide the list of SharePoint sites and read access by day three",
+      "source_quote": "We'll need the list of SharePoint sites and read access by day three"
+    },
+    {
+      "text": "The client will have their Copilot Studio licences in place",
+      "source_quote": "and your Copilot Studio licences in place."
+    },
+    {
+      "text": "The client will own and maintain the content itself",
+      "source_quote": "We'll own the content itself. If a policy page is out of date, that's on us."
+    }
+  ],
+  "start_date": "2026-12-07",
+  "working_days": 10,
+  "open_questions": [
+    "What will be the exact format and number of sessions for the knowledge transfer?"
+  ]
+}

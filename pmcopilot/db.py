@@ -104,6 +104,28 @@ CREATE TABLE IF NOT EXISTS proposals (
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
     approved_by TEXT
 );
+CREATE TABLE IF NOT EXISTS scope_versions (
+    id INTEGER PRIMARY KEY,
+    version INTEGER NOT NULL,
+    proposal_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','sent','revision_requested','approved')),
+    client_reply TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS client_log (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('to_client','from_client')),
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL,
+    days_per_week INTEGER NOT NULL DEFAULT 5 CHECK (days_per_week BETWEEN 1 AND 5)
+);
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY,
     actor TEXT NOT NULL,
@@ -135,6 +157,10 @@ def audit(conn: sqlite3.Connection, actor: str, action: str, before=None, after=
 
 def _dump(v) -> str | None:
     return None if v is None else json.dumps(v, default=str)
+
+
+def now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
 
 
 def rows(conn: sqlite3.Connection, sql: str, params=()) -> list[dict]:

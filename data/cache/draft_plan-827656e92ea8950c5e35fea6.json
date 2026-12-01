@@ -1,0 +1,96 @@
+{
+  "tasks": [
+    {
+      "id": "T1",
+      "name": "Project Kickoff and Tenant Setup",
+      "role": "consultant",
+      "estimate_days": 1.0,
+      "depends_on": [],
+      "phase": "kickoff",
+      "sow_clause": "2.2"
+    },
+    {
+      "id": "T2",
+      "name": "Connect Four SharePoint Sites",
+      "role": "developer",
+      "estimate_days": 2.0,
+      "depends_on": [
+        "T1"
+      ],
+      "phase": "setup",
+      "sow_clause": "2.1"
+    },
+    {
+      "id": "T3",
+      "name": "Implement Entra ID Sign-in",
+      "role": "developer",
+      "estimate_days": 1.0,
+      "depends_on": [
+        "T1"
+      ],
+      "phase": "setup",
+      "sow_clause": "2.3"
+    },
+    {
+      "id": "T4",
+      "name": "Build 25 HR and IT Topics",
+      "role": "developer",
+      "estimate_days": 3.0,
+      "depends_on": [
+        "T2",
+        "T3"
+      ],
+      "phase": "build",
+      "sow_clause": "2.4"
+    },
+    {
+      "id": "T5",
+      "name": "Add New Joiner Checklist Topic",
+      "role": "developer",
+      "estimate_days": 1.0,
+      "depends_on": [
+        "T4"
+      ],
+      "phase": "build",
+      "sow_clause": "2.5"
+    },
+    {
+      "id": "T6",
+      "name": "Draft Admin Guide and Quick-Start Guide",
+      "role": "consultant",
+      "estimate_days": 1.5,
+      "depends_on": [
+        "T1"
+      ],
+      "phase": "build",
+      "sow_clause": "2.7"
+    },
+    {
+      "id": "T7",
+      "name": "Conduct UAT and Fix Issues",
+      "role": "consultant",
+      "estimate_days": 1.5,
+      "depends_on": [
+        "T5",
+        "T6"
+      ],
+      "phase": "uat",
+      "sow_clause": "2.6"
+    },
+    {
+      "id": "T8",
+      "name": "Knowledge Transfer and Teams Publication Go-Live",
+      "role": "consultant",
+      "estimate_days": 1.0,
+      "depends_on": [
+        "T7"
+      ],
+      "phase": "go_live",
+      "sow_clause": "2.2"
+    }
+  ],
+  "assumptions": [
+    "Client will provide prompt feedback during UAT.",
+    "SharePoint sites are fully accessible with required documents populated prior to connection."
+  ]
+}

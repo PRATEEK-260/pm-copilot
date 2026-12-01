@@ -1,0 +1,15 @@
+{
+  "note": "Ready-made client replies for the demo. The PM can also paste a real reply.",
+  "replies": [
+    {
+      "label": "Asks for changes",
+      "approve": false,
+      "text": "Thanks Anita, this looks right. Two changes please: IT has a fourth SharePoint site for the service desk wiki, so please connect four sites, not three. And please add a short checklist topic for new joiners' first day. Everything else is fine."
+    },
+    {
+      "label": "Approves",
+      "approve": true,
+      "text": "Thanks for the update. Version 2 is approved, please go ahead and start on Monday."
+    }
+  ]
+}

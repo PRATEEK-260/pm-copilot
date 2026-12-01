@@ -24,6 +24,7 @@ class Task:
     role: str = ""
     status: str = "todo"
     blocked_reason: str | None = None
+    owner: str | None = None
 
 
 @dataclass

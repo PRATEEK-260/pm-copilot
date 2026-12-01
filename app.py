@@ -1,6 +1,6 @@
 """PM Copilot: Streamlit front end. Run with: uv run streamlit run app.py
 
-One guided flow, Plan -> Meeting -> Board -> Report, laid out as a marked-up contract on a desk.
+One guided flow, Proposal -> Plan -> Team -> Meeting -> Board -> Client update, laid out as a marked-up contract.
 All text from the LLM, the transcript or the SOW is escaped: ui.h() in HTML, plain() in markdown.
 """
 
@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 import ui
-from pmcopilot import config, db, delivery, project, report, scope, teams
+from pmcopilot import comms, config, db, delivery, project, proposal, report, scope, team, teams
 from pmcopilot.demo import SAMPLE_UPDATE
 from pmcopilot.graph import MEETING_GRAPH, SETUP_GRAPH, UPDATE_GRAPH
 from pmcopilot.safe import plain
@@ -38,27 +38,41 @@ def reset_project(sow_text: str | None = None) -> None:
         st.session_state.pending_sow = sow_text
 
 
-conn = get_conn()
-if not db.rows(conn, "SELECT id FROM projects LIMIT 1"):
-    pending = st.session_state.pop("pending_sow", None)
-    if pending:  # a statement, not a bare expression: Streamlit's "magic" would print the returned id
-        project.load_sow(conn, pending)
-    else:
-        project.load_sample(conn)
-proj = db.rows(conn, "SELECT * FROM projects ORDER BY id LIMIT 1")[0]
-pid = proj["id"]
+def sign_and_start(version: int) -> None:
+    """Callback, so it can move to the plan step before the step bar is drawn."""
+    proposal.sign(get_conn(), version)
+    st.session_state.step = "plan"
 
-# A restart in any browser session makes a new project. Results this session still holds belong to the old one.
-generation = db.rows(conn, "SELECT created_at FROM audit_log ORDER BY id LIMIT 1")[0]["created_at"]
+
+def use_sample_sow() -> None:
+    """Skip the proposal: start from the signed sample SOW."""
+    project.load_sample(get_conn())
+    st.session_state.step = "plan"
+
+
+conn = get_conn()
+pending = st.session_state.pop("pending_sow", None)
+if pending and not db.rows(conn, "SELECT id FROM projects LIMIT 1"):
+    project.load_sow(conn, pending)
+found = db.rows(conn, "SELECT * FROM projects ORDER BY id LIMIT 1")
+proj = found[0] if found else None  # no project until a scope is signed
+pid = proj["id"] if proj else None
+
+# A restart in any browser session wipes the database. Results this session still holds belong to the old one.
+first = db.rows(conn, "SELECT created_at FROM audit_log ORDER BY id LIMIT 1")
+generation = first[0]["created_at"] if first else "empty"
 if st.session_state.get("generation") != generation:
-    for k in [k for k in st.session_state if k in ("setup", "meeting", "meeting_id", "update", "report") or k.startswith("cr_")]:
+    for k in [k for k in st.session_state if k in ("setup", "meeting", "meeting_id", "update", "report", "owner_overrides")
+              or k.startswith(("cr_", "update_sent"))]:
         del st.session_state[k]
     st.session_state.generation = generation
 
-clauses = db.rows(conn, "SELECT clause_no, type, text FROM sow_clauses WHERE project_id = ? ORDER BY id", (pid,))
-sow_full = db.rows(conn, "SELECT clause_no, type, text, section FROM sow_clauses WHERE project_id = ? ORDER BY id", (pid,))
-tasks = delivery.load_tasks(conn, pid)
-margin = report.margin(conn, pid)
+clauses = db.rows(conn, "SELECT clause_no, type, text FROM sow_clauses WHERE project_id = ? ORDER BY id", (pid,)) if proj else []
+sow_full = db.rows(conn, "SELECT clause_no, type, text, section FROM sow_clauses WHERE project_id = ? ORDER BY id",
+                   (pid,)) if proj else []
+tasks = delivery.load_tasks(conn, pid) if proj else []
+margin = report.margin(conn, pid) if proj else None
+versions = proposal.versions(conn)
 
 
 def go(step: str) -> None:
@@ -113,23 +127,146 @@ with st.sidebar:
     st.caption("Teams posts: on" if config.TEAMS_WEBHOOK_URL else "Teams posts: off")
     st.divider()
     st.button("Start the demo again", on_click=reset_project,
-              help="Clears plans, meetings and reports and reloads the sample SOW. Saved agent answers are kept.")
+              help="Clears everything and starts again from the discovery call. Saved agent answers are kept.")
 
 # ---------- letterhead and steps ----------
-ui.letterhead(proj, margin)
+if proj:
+    ui.letterhead(proj, margin)
+else:
+    ui.letterhead_draft(versions[-1]["proposal"] if versions else None)
 
-meeting_saved = bool(db.rows(conn, "SELECT id FROM meetings WHERE project_id = ? LIMIT 1", (pid,)))
+meeting_saved = bool(proj) and bool(db.rows(conn, "SELECT id FROM meetings WHERE project_id = ? LIMIT 1", (pid,)))
 update_applied = bool(db.rows(conn, "SELECT id FROM audit_log WHERE action = 'plan.update_applied' LIMIT 1"))
-done = {"plan": bool(tasks), "meeting": meeting_saved or "meeting" in st.session_state,
-        "board": update_applied, "report": "report" in st.session_state}
-STEPS = {"plan": "1. Plan", "meeting": "2. Meeting", "board": "3. Board", "report": "4. Report", "audit": "Audit log"}
-st.session_state.setdefault("step", "plan")
+client_updated = bool(db.rows(conn, "SELECT id FROM client_log WHERE kind = 'status_update' LIMIT 1"))
+done = {"proposal": bool(proj), "plan": bool(tasks), "team": bool(tasks) and all(t.owner for t in tasks),
+        "meeting": meeting_saved or "meeting" in st.session_state, "board": update_applied, "update": client_updated}
+STEPS = {"proposal": "1. Proposal", "plan": "2. Plan", "team": "3. Team", "meeting": "4. Meeting", "board": "5. Board",
+         "update": "6. Client update", "audit": "Audit log"}
+st.session_state.setdefault("step", "plan" if proj else "proposal")
 st.segmented_control("Step", options=list(STEPS), key="step", label_visibility="collapsed",
                      format_func=lambda s: STEPS[s] + (" ✓" if done.get(s) else ""))
-step = st.session_state.step or "plan"
+step = st.session_state.step or ("plan" if proj else "proposal")
 
-# ---------- 1. Plan ----------
-if step == "plan":
+# ---------- 1. Proposal ----------
+if step == "proposal":
+    st.session_state.setdefault("discovery_text", (config.SAMPLE_DIR / "discovery.txt").read_text())
+    call = st.session_state.discovery_text
+    latest = versions[-1] if versions else None
+    if err := st.session_state.pop("proposal_error", None):
+        st.error(plain(err))
+
+    if not latest:
+        raw('<p class="lede"><span class="who-amber">Scope Guard</span> drafts the proposed scope from your discovery '
+            'call. Every line must quote what was said, so nothing is promised by accident.</p>')
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            st.markdown("#### The discovery call, Wed 2 Dec")
+            raw(ui.transcript_html(call))
+            with st.expander("Edit the transcript"):
+                st.text_area("Discovery call", height=260, label_visibility="collapsed", key="discovery_text")
+        with right:
+            raw('<p class="muted">You review the draft before anything goes to the client.</p>')
+            if st.button("Draft the proposed scope", type="primary"):
+                with st.status("Scope Guard is drafting the scope", expanded=True) as status:
+                    try:
+                        proposal.save_version(conn, proposal.draft(call))
+                        st.write("✓ Drafted the scope and quoted the call for every line")
+                        status.update(label="Proposal drafted", state="complete")
+                    except Exception as e:
+                        st.session_state.proposal_error = ui.friendly_error(e)
+                        status.update(label="Stopped", state="error")
+                st.rerun()
+            st.write("")
+            st.markdown("#### Already have a signed SOW?")
+            st.button("Use the signed sample SOW", on_click=use_sample_sow,
+                      help="Skips the proposal and starts from the sample Knowledge Base Copilot SOW.")
+            with st.expander("Upload a signed SOW"):
+                st.caption("A markdown or text file with lines like “Start date: 2027-01-04” and “Go-live date: 2027-01-15”, "
+                           "then numbered clauses under “## 2. In scope” and “## 3. Exclusions”.")
+                up = st.file_uploader("SOW file", type=["md", "txt"], label_visibility="collapsed")
+                if up is not None:
+                    text = up.getvalue().decode("utf-8", errors="replace")
+                    problems = project.check_sow(text)
+                    if problems:
+                        st.error("This file can't be used yet. " + " ".join(problems))
+                    else:
+                        st.button("Start the project from this SOW", on_click=reset_project, args=(text,))
+    else:
+        v, p, status = latest["version"], latest["proposal"], latest["status"]
+        prev = versions[-2]["proposal"] if len(versions) > 1 else None
+        sources = [call] + [x["client_reply"] for x in versions if x["client_reply"]]
+        chk = proposal.check(p, sources)
+        changes = proposal.diff(prev, p) if prev else None
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            raw(ui.proposal_doc(p, v, status, changes, chk["ungrounded"], proposal.go_live(p)))
+        with right:
+            for w in chk["warnings"]:
+                st.warning(plain(w))
+            if status == "draft":
+                raw(f'<p class="lede">Check version {h(v)}. When it’s right, approve the email to '
+                    f'{h(p.client_contact)}.</p>')
+                subject, body = proposal.email(p, v, changes)
+                with st.expander("Read the email first"):
+                    st.code(body, language=None, wrap_lines=True)
+                if st.button("Approve and send to the client", type="primary",
+                             help="The demo logs the email as sent; it does not send real email."):
+                    proposal.send(conn, v, subject, body)
+                    st.rerun()
+            elif status == "sent":
+                raw(f'<p class="lede">Version {h(v)} is with {h(p.client_contact)}. Record their reply.</p>')
+                samples = proposal.sample_replies()
+                labels = [x["label"] for x in samples] + ["Paste a reply"]
+                choice = st.selectbox("Client's reply", labels, index=0 if v == 1 else min(1, len(samples) - 1),
+                                      key=f"reply_choice_{v}")
+                default = next((x["text"] for x in samples if x["label"] == choice), "")
+                reply = st.text_area("Reply", value=default, height=140, key=f"reply_text_{v}_{choice}")
+                approving = next((x["approve"] for x in samples if x["label"] == choice), True)
+                a, b = st.columns(2)
+                if a.button("Client approved", type="primary" if approving else "secondary", key=f"approve_{v}"):
+                    proposal.record_reply(conn, v, reply or "Approved.", approved=True)
+                    st.rerun()
+                if b.button("Client asked for changes", type="secondary" if approving else "primary", key=f"changes_{v}"):
+                    if not reply.strip():
+                        st.error("Paste the client's reply first, so Scope Guard knows what to change.")
+                    else:
+                        proposal.record_reply(conn, v, reply, approved=False)
+                        with st.status("Scope Guard is revising the scope", expanded=True) as st_:
+                            try:
+                                proposal.save_version(conn, proposal.revise(p, reply, call))
+                                st.write("✓ Changed only what the client asked for")
+                                st_.update(label="Revised scope ready", state="complete")
+                            except Exception as e:
+                                st.session_state.proposal_error = ui.friendly_error(e)
+                                st_.update(label="Stopped", state="error")
+                        st.rerun()
+            elif status == "revision_requested":
+                raw('<p class="lede">The client asked for changes, but the revision didn’t finish.</p>')
+                if st.button("Revise the scope", type="primary"):
+                    try:
+                        proposal.save_version(conn, proposal.revise(p, latest["client_reply"], call))
+                    except Exception as e:
+                        st.session_state.proposal_error = ui.friendly_error(e)
+                    st.rerun()
+            elif not proj:
+                raw('<p class="lede">The client approved it. Sign it to turn it into the Statement of Work the '
+                    'plan, the team and Scope Guard all work from.</p>')
+                st.button("Sign and start the project", type="primary", on_click=sign_and_start, args=(v,))
+            else:
+                raw('<p class="pen green">Signed. This is now the Statement of Work.</p>')
+                next_button("Continue to the plan", "plan", "next_proposal")
+            with st.expander(f"History: {len(versions)} version(s)"):
+                for x in versions:
+                    st.markdown(f"**v{x['version']}**: {x['status'].replace('_', ' ')}"
+                                + (f". Client said: “{plain(x['client_reply'])}”" if x["client_reply"] else ""))
+
+elif not proj and step != "audit":
+    raw('<p class="empty">No signed scope yet. Start with the proposal: the plan, the team and Scope Guard all work '
+        'from the signed Statement of Work.</p>')
+    st.button("Go to the proposal", on_click=go, args=("proposal",))
+
+# ---------- 2. Plan ----------
+elif step == "plan":
     in_scope = sum(c["type"] == "in_scope" for c in clauses)
     excluded = sum(c["type"] == "exclusion" for c in clauses)
     result = st.session_state.get("setup")
@@ -156,19 +293,6 @@ if step == "plan":
             with st.expander("Rate card for extra work"):
                 st.dataframe(pd.DataFrame(db.rows(conn, "SELECT description AS work, min_hours, max_hours, role, "
                                                         "hourly_rate FROM rate_card")), hide_index=True, width="stretch")
-            with st.expander("Use a different SOW"):
-                st.caption("A markdown or text file with lines like “Start date: 2027-01-04” and “Go-live date: 2027-01-15”, "
-                           "then numbered clauses under “## 2. In scope” and “## 3. Exclusions”. Saved demo answers only "
-                           "cover the sample SOW, so a new one needs the model online.")
-                up = st.file_uploader("SOW file", type=["md", "txt"], label_visibility="collapsed")
-                if up is not None:
-                    text = up.getvalue().decode("utf-8", errors="replace")
-                    problems = project.check_sow(text)
-                    if problems:
-                        st.error("This file can't be used yet. " + " ".join(problems))
-                    else:
-                        st.button("Replace the project with this SOW", on_click=reset_project, args=(text,),
-                                  help="Clears the current plan, meetings and reports.")
 
     elif tasks:
         sched = compute(tasks, date.fromisoformat(proj["start_date"]))
@@ -176,10 +300,10 @@ if step == "plan":
         raw('<p class="muted">Blue bars are the critical path: a day lost on any of them moves go-live. '
             'Outlined bars have slack.</p>')
         st.altair_chart(ui.gantt(tasks, sched, date.fromisoformat(proj["current_deadline"])), width="stretch")
-        next_button("Continue to the client meeting", "meeting", "next_plan")
+        next_button("Continue to the team", "team", "next_plan")
 
     elif result.get("error"):
-        st.error(plain(result["error"]))
+        st.error(plain(ui.friendly_error(result["error"])))
         why_panel(result.get("trace", []))
         if st.button("Try again"):
             del st.session_state["setup"]
@@ -215,7 +339,60 @@ if step == "plan":
             } for t in draft.tasks]), hide_index=True, width="stretch")
         why_panel(result.get("trace", []))
 
-# ---------- 2. Meeting ----------
+# ---------- 3. Team ----------
+elif step == "team":
+    if not tasks:
+        raw('<p class="empty">Approve a plan first; then the Delivery Agent can give each task an owner.</p>')
+        st.button("Go to the plan", on_click=go, args=("plan",))
+    else:
+        people = team.roster(conn)
+        start = date.fromisoformat(proj["start_date"])
+        deadline = date.fromisoformat(proj["current_deadline"])
+        saved = {t.id: t.owner for t in tasks if t.owner}
+        overrides = st.session_state.get("owner_overrides") or ({} if len(saved) < len(tasks) else saved)
+        res = team.assign(tasks, people, start, fixed=overrides)
+        raw('<p class="lede">The <span class="who-blue">Delivery Agent</span> gives each task to someone with the right '
+            'role who can finish it earliest, allowing for part-time days and work already on their plate. '
+            'Change any owner before you approve.</p>')
+
+        left, right = st.columns([2, 3], gap="large")
+        with left:
+            st.markdown("#### The team")
+            raw('<ul class="agenda">' + "".join(
+                f'<li><b>{h(p.name)}</b>, {h(p.role)}, {h(p.days_per_week)} days a week'
+                f'<span class="muted"> · {h(f"{res["load"].get(p.name, 0):g}")} days of work</span></li>' for p in people)
+                + "</ul>")
+            on_time = res["end"] <= deadline
+            raw(f'<p class="pen {"green" if on_time else ""}">With this team, go-live is {h(ui.fmt_day(res["end"]))}'
+                + ("." if on_time else f": {h((res['end'] - deadline).days)} days after the agreed date.") + "</p>")
+            if res["unassigned"]:
+                st.warning("Nobody on the team can take " + ", ".join(res["unassigned"]) + ". Add someone with that role.")
+        with right:
+            st.markdown("#### Who does what")
+            names = [p.name for p in people]
+            table = pd.DataFrame([{"Task": t.id, "Name": t.name, "Role": t.role,
+                                   "Owner": res["tasks"].get(t.id, {}).get("owner"),
+                                   "Dates": (f'{ui.fmt_day(res["tasks"][t.id]["start"])} to '
+                                             f'{ui.fmt_day(res["tasks"][t.id]["end"])}') if t.id in res["tasks"] else ""}
+                                  for t in sorted(tasks, key=lambda t: res["tasks"].get(t.id, {}).get("start_slot", 0))])
+            edited = st.data_editor(table, hide_index=True, width="stretch", disabled=["Task", "Name", "Role", "Dates"],
+                                    column_config={"Owner": st.column_config.SelectboxColumn("Owner", options=names)},
+                                    key="owner_editor")
+            picked = {r["Task"]: r["Owner"] for _, r in edited.iterrows() if r["Owner"]}
+            if picked != {tid: a["owner"] for tid, a in res["tasks"].items()}:
+                st.session_state.owner_overrides = picked
+                st.rerun()
+        st.altair_chart(ui.team_chart(res, tasks, start, deadline), width="stretch")
+
+        if saved and saved == {tid: a["owner"] for tid, a in res["tasks"].items()}:
+            raw('<p class="pen green">Assignments approved. Owners now show on the board.</p>')
+            next_button("Continue to the client meeting", "meeting", "next_team")
+        elif st.button("Approve assignments", type="primary"):
+            team.save(conn, pid, {tid: a["owner"] for tid, a in res["tasks"].items()})
+            st.session_state.pop("owner_overrides", None)
+            st.rerun()
+
+# ---------- 4. Meeting ----------
 elif step == "meeting":
     if not tasks:
         raw('<p class="empty">Approve a plan first. Scope Guard needs it to work out what extra work does to go-live.</p>')
@@ -258,7 +435,7 @@ elif step == "meeting":
                 st.rerun()
 
         elif mt.get("error"):
-            st.error(plain(mt["error"]))
+            st.error(plain(ui.friendly_error(mt["error"])))
             why_panel(mt.get("trace", []))
             if st.button("Try again"):
                 del st.session_state["meeting"]
@@ -346,7 +523,7 @@ elif step == "meeting":
             why_panel(mt.get("trace", []))
             next_button("Continue to the board", "board", "next_meeting")
 
-# ---------- 3. Board ----------
+# ---------- 5. Board ----------
 elif step == "board":
     if not tasks:
         raw('<p class="empty">No approved plan yet, so there is no board.</p>')
@@ -359,13 +536,14 @@ elif step == "board":
         upd = st.session_state.get("update")
         if not upd and st.button("Update the board", type="primary"):
             st.session_state.update = ui.run_graph(
-                UPDATE_GRAPH, {"text": update_text, "project": proj, "tasks": tasks, "today": config.TODAY, "trace": []},
+                UPDATE_GRAPH, {"text": update_text, "project": proj, "tasks": tasks, "today": config.TODAY,
+                               "team": [p.name for p in team.roster(conn)], "trace": []},
                 {"interpret_update": "Turned the sentence into task changes",
                  "preview_update": "Recalculated the schedule and risks"},
                 "Delivery Agent is reading your update", "Changes ready to review")
             st.rerun()
         if upd and upd.get("error"):
-            st.error(plain(upd["error"]))
+            st.error(plain(ui.friendly_error(upd["error"])))
             if st.button("Try again"):
                 del st.session_state["update"]
                 st.rerun()
@@ -402,6 +580,7 @@ elif step == "board":
                 crit = ", critical path" if tt.critical and status != "done" else ""
                 cards.append(f'<div class="card {cls}"><div class="id">{h(t.id)}</div>'
                              f'<div class="name">{h(t.name)}</div>'
+                             f'<div class="muted" style="font-size:13px">{h(t.owner or "No owner yet")}</div>'
                              f'<div class="when">{h(ui.fmt_day(tt.start_date))} to {h(ui.fmt_day(tt.end_date))}{h(crit)}</div>'
                              f'{stamp_html}{why}</div>')
             if not items:
@@ -417,10 +596,10 @@ elif step == "board":
         if any(r["level"] == "HIGH" for r in risks):
             teams_button("Send the high risks to Teams", lambda: teams.risk_card(proj["name"], risks),
                          key="teams_risk", audit_action="teams.risk_alert_posted")
-        next_button("Continue to the report", "report", "next_board")
+        next_button("Continue to the client update", "update", "next_board")
 
-# ---------- 4. Report ----------
-elif step == "report":
+# ---------- 6. Client update ----------
+elif step == "update":
     st.write("")
     cols = st.columns(4)
     nums = [
@@ -475,22 +654,25 @@ elif step == "report":
         if st.button("Write this week's report", type="primary"):
             trace: list = []
             facts = report.status_facts(conn, pid, config.TODAY)
-            try:
-                with st.status("Delivery Agent is writing the report", expanded=False) as s:
-                    st.session_state.report = {"facts": facts, "narrative": report.write_narrative(facts, trace=trace),
-                                               "trace": trace}
-                    s.update(label="Report written", state="complete")
-            except Exception as e:
-                st.session_state.report = {"error": str(e), "trace": trace}
+            with st.status("Delivery Agent is writing the report", expanded=False) as s:
+                try:
+                    narrative, fallback = report.write_narrative(facts, trace=trace), None
+                except Exception as e:  # the report must never fail: same facts, template wording
+                    narrative, fallback = report.template_narrative(facts), ui.friendly_error(e)
+                st.session_state.report = {"facts": facts, "narrative": narrative, "trace": trace, "fallback": fallback}
+                s.update(label="Report written", state="complete")
             st.rerun()
 
     if rp and rp.get("error"):
-        st.error(plain(rp["error"]))
+        st.error(plain(ui.friendly_error(rp["error"])))
         if st.button("Try again"):
             del st.session_state["report"]
             st.rerun()
     elif rp:
         f, n = rp["facts"], rp["narrative"]
+        if rp.get("fallback"):
+            st.info("Written from a template with the same live data, because the model is unavailable. "
+                    + plain(rp["fallback"]))
         rag_stamp = ui.stamp_text(f"Status {f['rag']}", ui.RAG[f["rag"]])
         doc = [f'<div class="memo"><div class="rag">{rag_stamp}</div>',
                f'<div class="head"><span>To</span><div>Client sponsor, {h(f["client"])}</div>'
@@ -522,6 +704,27 @@ elif step == "report":
             teams_button("Post the report to Teams", lambda: teams.status_card(f, n),
                          key="teams_report", audit_action="teams.status_report_posted")
         why_panel(rp.get("trace", []))
+
+        st.write("")
+        st.markdown("### Update the client")
+        contact = comms.client_contact(conn)
+        subject, body = comms.update_email(f, n, contact)
+        sent_key = f"update_sent_{f['today']}"
+        if st.session_state.get(sent_key):
+            raw(f'<p class="pen green">Weekly update sent to {h(contact)}.</p>')
+        else:
+            raw(f'<p class="muted">Built from this report: the agent’s words, the app’s numbers. Check it, then send it '
+                f'to {h(contact)}.</p>')
+            st.code(body, language=None, wrap_lines=True)
+            if st.button("Approve and send the update", type="primary",
+                         help="The demo logs it as sent; it does not send real email."):
+                comms.send_update(conn, subject, body)
+                st.session_state[sent_key] = True
+                st.rerun()
+
+    st.write("")
+    st.markdown("### Everything the client has heard from us")
+    raw(ui.comms_log(comms.history(conn)))
 
 # ---------- audit ----------
 else:

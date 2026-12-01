@@ -70,3 +70,27 @@ def test_status_facts_and_escaped_markdown(sent_cr):
     n = StatusNarrative(headline="On track ![x](http://evil.example/p.png)", summary="s", next_steps=["a"])
     md = report.render_markdown(f, n)
     assert "![x](http" not in md and "CR-1" in md and "USD 1,440-2,400" in md
+
+
+def test_template_report_when_no_model(sent_cr):
+    conn, pid, _ = sent_cr
+    conn.execute("UPDATE tasks SET status = 'blocked', blocked_reason = 'IT approval' WHERE id = 'T3'")
+    conn.commit()
+    n = report.template_narrative(report.status_facts(conn, pid, TODAY))
+    assert n.headline.startswith("Go-live is at risk: T3")
+    assert "1 change request(s) are waiting" in n.summary
+    assert any(a.startswith("Approve or decline CR-1") for a in n.asks_of_client)
+
+
+def test_client_update_email_and_log(sent_cr):
+    from pmcopilot import comms
+    conn, pid, cr_id = sent_cr
+    f = report.status_facts(conn, pid, TODAY)
+    n = StatusNarrative(headline="On track.", summary="Good week.", next_steps=["Build topics"], asks_of_client=["Site list"])
+    subject, body = comms.update_email(f, n, "Priya")
+    assert subject.startswith("Weekly update: Knowledge Base Copilot")
+    assert "Hi Priya," in body and f"CR-{cr_id}" in body and "Site list" in body
+    comms.send_update(conn, subject, body)
+    delivery.client_decision(conn, pid, cr_id, approved=True)
+    kinds = [(r["kind"], r["direction"]) for r in comms.history(conn)]
+    assert kinds == [("change_request", "to_client"), ("status_update", "to_client"), ("change_request_reply", "from_client")]

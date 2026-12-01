@@ -67,3 +67,11 @@ def test_add_task_with_markup_or_bad_fields_is_rejected():
     ]
     pv = delivery.preview_update(reference_plan(), calls, START, DEADLINE, TODAY)
     assert len(pv["rejected"]) == 4 and len(pv["plan"]) == 8
+
+
+def test_assign_task_checks_the_team():
+    calls = [{"name": "assign_task", "args": {"task_id": "T4", "owner": "Rohan Iyer"}},
+             {"name": "assign_task", "args": {"task_id": "T5", "owner": "Someone New"}}]
+    pv = delivery.preview_update(reference_plan(), calls, START, DEADLINE, TODAY, team=["Rohan Iyer", "Neha Kapoor"])
+    assert [t.owner for t in pv["plan"] if t.id == "T4"] == ["Rohan Iyer"]
+    assert pv["rejected"] == ["assign_task: Someone New is not on the team"]

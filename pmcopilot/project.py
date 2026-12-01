@@ -53,8 +53,17 @@ def create_project_from_sow(conn: sqlite3.Connection, sow_text: str) -> int:
     return pid
 
 
+def load_team(conn: sqlite3.Connection, path: Path = config.SAMPLE_DIR / "team.csv") -> int:
+    with open(path, newline="") as f:
+        people = list(csv.DictReader(f))
+    conn.executemany("INSERT OR REPLACE INTO team (name, role, days_per_week) VALUES (:name, :role, :days_per_week)", people)
+    conn.commit()
+    return len(people)
+
+
 def load_sample(conn: sqlite3.Connection) -> int:
     load_rate_card(conn)
+    load_team(conn)
     return create_project_from_sow(conn, (config.SAMPLE_DIR / "sow.md").read_text())
 
 
@@ -77,4 +86,5 @@ def load_sow(conn: sqlite3.Connection, sow_text: str) -> int:
     if problems:
         raise ValueError(" ".join(problems))
     load_rate_card(conn)
+    load_team(conn)
     return create_project_from_sow(conn, sow_text)

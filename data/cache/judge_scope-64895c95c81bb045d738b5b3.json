@@ -1,0 +1,36 @@
+{
+  "verdicts": [
+    {
+      "request_id": 0,
+      "verdict": "in_scope",
+      "clause_no": "2.4",
+      "clause_quote": "Build around 25 topics across HR and IT",
+      "reason": "The request asks to enable answers about leave policy and onboarding, which fits within the scope of building around 25 topics across HR and IT.",
+      "work_type": null
+    },
+    {
+      "request_id": 1,
+      "verdict": "out_of_scope",
+      "clause_no": "3.1",
+      "clause_quote": "ServiceNow ticket integration",
+      "reason": "Integrating the copilot with ServiceNow is explicitly excluded in the Statement of Work.",
+      "work_type": "ticketing_integration"
+    },
+    {
+      "request_id": 2,
+      "verdict": "out_of_scope",
+      "clause_no": "3.2",
+      "clause_quote": "Multilingual support (English only)",
+      "reason": "Providing answers in Hindi is excluded because the SOW specifies English only for multilingual support.",
+      "work_type": "multilingual_support"
+    },
+    {
+      "request_id": 3,
+      "verdict": "unclear",
+      "clause_no": "2.8",
+      "clause_quote": "Knowledge transfer to the client team; format and number of sessions to be agreed during the project",
+      "reason": "The number and format of training sessions are left to be agreed during the project, making a specific extra training session request unclear.",
+      "work_type": null
+    }
+  ]
+}

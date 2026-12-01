@@ -1,0 +1,14 @@
+{
+  "drafts": [
+    {
+      "request_id": 1,
+      "subject": "Change Request: ServiceNow Ticket Integration for Knowledge Base Copilot",
+      "body": "Hi Rahul,\n\nThank you for the fantastic idea about having the copilot automatically raise IT support tickets in ServiceNow when users ask about broken laptops. It is certainly a convenient feature that would streamline workflows for your team.\n\nAfter reviewing our current project boundaries, this capability falls outside the agreed scope. Specifically, SOW clause 3.1 states: ServiceNow ticket integration.\n\nWe would love to help you implement this enhancement. Please review and approve the change request details in the appended table so our team can plan this addition for Meridian Care.\n\nBest regards,\nAnita Rao, Project Manager, Penthara Technologies"
+    },
+    {
+      "request_id": 2,
+      "subject": "Change Request: Multilingual Support in Hindi for Knowledge Base Copilot",
+      "body": "Hi Priya,\n\nThank you for sharing the request to provide copilot answers in Hindi alongside English to better support your nursing staff. Ensuring accessibility for all your team members is a wonderful goal.\n\nUpon checking our project plan, this feature is currently outside our agreed scope. To be precise, SOW clause 3.2 specifies: Multilingual support (English only).\n\nWe are more than happy to build this out for you. Please approve the change request using the appended table so our team can schedule and plan this work.\n\nBest regards,\nAnita Rao, Project Manager, Penthara Technologies"
+    }
+  ]
+}

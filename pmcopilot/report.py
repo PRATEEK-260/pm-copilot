@@ -148,3 +148,30 @@ def meeting_brief(conn: sqlite3.Connection, project_id: int, today: date) -> dic
         "risks": f["risks"], "blocked": f["blocked"], "awaiting_client": awaiting,
         "scope_questions": f["needs_pm_decision"], "client_actions": f["client_actions"], "agenda": agenda,
     }
+
+
+def template_narrative(facts: dict) -> StatusNarrative:
+    """The report's words built in code from the same facts, for when no model is available.
+    Plainer than the agent's prose, but the report never fails."""
+    tasks = facts["tasks"]
+    done, total = len(tasks["done"]), sum(len(v) for v in tasks.values())
+    pending = [c for c in facts["change_requests"] if c["status"] == "sent"]
+    if facts["blocked"]:
+        headline = f"Go-live is at risk: {facts['blocked'][0]['task']} is blocked."
+    elif facts["projected_end"] > facts["deadline"]:
+        headline = f"Go-live is projected for {facts['projected_end']}, after the agreed {facts['deadline']}."
+    elif facts["risks"]:
+        headline = "On track for go-live, with risks to watch."
+    else:
+        headline = f"On track for go-live on {facts['deadline']}."
+    summary = [f"{done} of {total} tasks are done."]
+    summary += [f"{b['task']} is blocked: {b['reason']}." for b in facts["blocked"] if b["reason"]]
+    if pending:
+        summary.append(f"{len(pending)} change request(s) are waiting for your decision.")
+    next_steps = [f"Unblock {b['task']}." for b in facts["blocked"]]
+    next_steps += [f"Continue {t}." for t in (tasks["in_progress"] + tasks["todo"])[:2]]
+    next_steps += [f"Agree the scope of: {u['text']}." for u in facts["needs_pm_decision"]]
+    asks = [f"{a['owner']}: {a['text']}" + (f" (due {a['due']})" if a["due"] else "") for a in facts["client_actions"]]
+    asks += [f"Approve or decline CR-{c['id']}: {c['request']}." for c in pending]
+    return StatusNarrative(headline=headline, summary=" ".join(summary), next_steps=next_steps or ["Continue the plan."],
+                           asks_of_client=asks)

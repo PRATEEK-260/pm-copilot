@@ -1,7 +1,9 @@
 """LangGraph orchestrator. Both agents run as nodes over one shared project state.
 
-Today: the setup flow (SOW -> plan draft -> code checks -> revise, at most MAX_REVISIONS times). Approval stays with the PM in the UI.
-Next: the meeting flow (transcript -> minutes + requests -> scope verdicts -> estimates -> schedule impact -> change request).
+- Setup: SOW -> plan draft -> code checks -> revise, at most MAX_REVISIONS times.
+- Update: plain-English update -> tool calls -> preview (nothing saved).
+- Meeting: transcript -> minutes + requests -> scope verdicts -> estimates -> schedule impact (hand-off) -> change request.
+Approval stays with the PM in the UI. See docs/architecture.md.
 """
 
 import time
@@ -96,6 +98,7 @@ class UpdateState(TypedDict, total=False):
     project: Required[dict]
     tasks: Required[list]  # list[Task]
     today: Required[Any]  # date
+    team: list[str]  # names the agent may assign to; empty = no assign checks
     calls: list[dict]
     preview: dict
     error: str
@@ -106,7 +109,8 @@ def interpret_update_node(state: UpdateState) -> UpdateState:
     trace = state.get("trace", [])
     sched = compute(state["tasks"], date.fromisoformat(state["project"]["start_date"]))
     try:
-        calls = delivery.interpret_update(state["text"], state["tasks"], sched, state["today"], trace=trace)
+        calls = delivery.interpret_update(state["text"], state["tasks"], sched, state["today"], trace=trace,
+                                          team=state.get("team"))
     except Exception as e:
         return {"error": f"Could not interpret the update: {e}", "trace": trace}
     for c in calls:
@@ -119,7 +123,7 @@ def preview_update_node(state: UpdateState) -> UpdateState:
     started = time.perf_counter()
     p = state["project"]
     preview = delivery.preview_update(state["tasks"], state.get("calls", []), date.fromisoformat(p["start_date"]),
-                                      date.fromisoformat(p["current_deadline"]), state["today"])
+                                      date.fromisoformat(p["current_deadline"]), state["today"], state.get("team"))
     _tool(trace, "critical_path + get_risks", started, end_after=str(preview["end_after"]),
           new_risks=len(preview["new_risks"]), rejected=len(preview["rejected"]))
     return {"preview": preview, "trace": trace}

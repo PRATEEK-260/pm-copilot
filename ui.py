@@ -32,7 +32,10 @@ CSS = """
 /* the desk and the sheet of paper */
 [data-testid="stAppViewContainer"] { background: radial-gradient(1200px 600px at 50% -10%, #E4E9EF 0%, var(--desk) 60%, #C9D1DC 100%); }
 [data-testid="stHeader"] { background: transparent; }
-[data-testid="stToolbar"], [data-testid="stDecoration"] { display: none !important; }
+/* hide Deploy and the menu, but keep the toolbar: it holds the button that opens the settings sidebar */
+[data-testid="stToolbarActions"], [data-testid="stAppDeployButton"], [data-testid="stMainMenu"],
+[data-testid="stDecoration"] { display: none !important; }
+[data-testid="stToolbar"] { background: transparent; }
 .block-container {
   max-width: 1160px; margin: 28px auto 64px; padding: 44px 56px 56px 104px !important;
   background:
@@ -329,3 +332,108 @@ def run_graph(graph, state: dict, labels: dict[str, str], working: str, done: st
         status.update(label="Stopped: see the message below" if failed else done,
                       state="error" if failed else "complete", expanded=False)
     return final
+
+
+def friendly_error(msg: str) -> str:
+    """Turn an API error into what happened and what to do next."""
+    text = str(msg)
+    if "RESOURCE_EXHAUSTED" in text or "exceeded your current quota" in text:
+        return ("Gemini’s free daily quota is used up for every model this app can use. Turn on demo safe mode in the "
+                "sidebar to replay the saved demo, or try again after the quota resets (around midnight Pacific time).")
+    if "UNAVAILABLE" in text or "high demand" in text or "DEADLINE_EXCEEDED" in text:
+        return "Gemini is overloaded right now. Try again in a minute, or turn on demo safe mode in the sidebar."
+    if "no cached output" in text or "not cached" in text:
+        return ("Safe mode is on, but this step has no saved answer: it only replays the rehearsed demo path. "
+                "Turn safe mode off to call the model.")
+    if "GEMINI_API_KEY" in text:
+        return "No Gemini API key is set. Add GEMINI_API_KEY to .env, or turn on demo safe mode."
+    return f"The agent stopped: {text[:300]}"
+
+
+def letterhead_draft(p=None) -> None:
+    """Before a SOW is signed: the engagement as proposed, or a blank page."""
+    title = p.title if p else "New client engagement"
+    client = f"{p.client}. Proposed, not signed yet." if p else "Start from the discovery call with the client."
+    raw(f"""<div class="letterhead">
+<div><div class="brand"><b>PM Copilot</b>, Delivery Agent and Scope Guard</div>
+<h1>{h(title)}</h1><div class="client">{h(client)}</div></div>
+<div class="dates"><div><div class="k">Go-live</div><div class="v" style="color:var(--ink-2)">not agreed</div></div></div></div>""")
+
+
+def proposal_doc(p, version: int, status: str, changes: dict | None, ungrounded: list[str], go_live: date) -> str:
+    """The proposed scope as a marked-up draft: new lines underlined in green, removed lines struck in red."""
+    added = {t for s in (changes or {}).values() if isinstance(s, dict) for t in s["added"]}
+    status_word = {"draft": ("Draft", GRAPHITE), "sent": ("Sent to client", BLUE),
+                   "revision_requested": ("Changes asked", "#8A5A00"), "approved": ("Approved", GREEN)}[status]
+    parts = [f'<div class="memo"><div class="rag">{stamp_text(status_word[0], status_word[1])}</div>',
+             f'<div class="head"><span>Version</span><div>{h(version)}</div><span>For</span><div>{h(p.client_contact)}, '
+             f'{h(p.client)}</div><span>Timeline</span><div>starts {h(fmt_day(p.start_date))}, go-live '
+             f'{h(fmt_day(go_live))} ({h(p.working_days)} working days)</div></div>',
+             f'<div class="headline">{h(p.title)}</div><p>{h(p.summary)}</p>']
+    titles = {"in_scope": "We will deliver", "exclusions": "Not in this phase", "assumptions": "We are assuming"}
+    for section, title in titles.items():
+        items = getattr(p, section)
+        removed = (changes or {}).get(section, {}).get("removed", []) if changes else []
+        if not items and not removed:
+            continue
+        parts.append(f"<h4>{h(title)}</h4><ol>")
+        for it in items:
+            note = ""
+            if it.text in added:
+                note += ' <span class="pen green" style="font-size:16px">new</span>'
+            if it.text in ungrounded:
+                note += ' <span class="pen graphite" style="font-size:16px">not said in the call: check</span>'
+            style = ' style="text-decoration:underline;text-decoration-color:var(--green);text-decoration-thickness:2px"' \
+                if it.text in added else ""
+            parts.append(f'<li><span{style}>{h(it.text)}</span>{note}'
+                         f'<div class="muted" style="font-family:\'Public Sans\';font-size:13px">“{h(it.source_quote)}”</div></li>')
+        parts.append("</ol>")
+        for t in removed:
+            parts.append(f'<p style="text-decoration:line-through;text-decoration-color:var(--red);color:var(--ink-2)">'
+                         f'{h(t)} <span class="pen" style="font-size:16px;text-decoration:none">removed</span></p>')
+    if p.open_questions:
+        parts.append("<h4>To agree together</h4><ul>" + "".join(f"<li>{h(q)}</li>" for q in p.open_questions) + "</ul>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def comms_log(rows: list[dict]) -> str:
+    """Every message to and from the client, newest first."""
+    if not rows:
+        return '<p class="empty">Nothing sent to the client yet.</p>'
+    out = []
+    for r in reversed(rows):
+        arrow, color = ("To client", BLUE) if r["direction"] == "to_client" else ("From client", GREEN)
+        out.append(f'<div class="risk" style="color:{color}"><b>{h(arrow)}</b>'
+                   f'<span style="color:var(--ink)">{h(r["subject"])}</span>'
+                   f'<span class="muted"> · {h(r["created_at"].replace("T", " ")[:16])}</span></div>')
+    return "".join(out)
+
+
+def team_chart(result: dict, tasks, start: date, deadline: date) -> alt.Chart:
+    """Who is doing what, when: one row per person, one bar per task, go-live in red pen."""
+    names = {t.id: t.name for t in tasks}
+    rows = [{"person": a["owner"], "task": tid, "label": f"{tid} {names[tid]}"[:40],
+             "start": pd.Timestamp(a["start"]), "end": pd.Timestamp(a["end"] + timedelta(days=1)),
+             "dates": f"{fmt_day(a['start'])} to {fmt_day(a['end'])}"} for tid, a in result["tasks"].items()]
+    df = pd.DataFrame(rows)
+    last = max(df["end"].max(), pd.Timestamp(deadline + timedelta(days=1)))
+    first = pd.Timestamp(start)
+    dom = alt.Scale(domain=[first, last])
+    weekends = pd.DataFrame([{"a": d, "b": d + pd.Timedelta(days=1)} for d in pd.date_range(first, last) if d.weekday() >= 5])
+    shade = alt.Chart(weekends).mark_rect(color="#E9EDF3").encode(x=alt.X("a:T", scale=dom), x2="b:T")
+    base = alt.Chart(df).encode(
+        x=alt.X("start:T", scale=dom, title=None,
+                axis=alt.Axis(format="%a %d", tickCount="day", grid=False, labelColor=GRAPHITE, domainColor=INK)),
+        x2="end:T",
+        y=alt.Y("person:N", title=None, axis=alt.Axis(labelFont="Newsreader", labelFontSize=15, labelColor=INK,
+                                                       domain=False, ticks=False, labelLimit=200)))
+    bars = base.mark_bar(height=22, color=BLUE, opacity=0.9, stroke=PAPER, strokeWidth=2).encode(
+        tooltip=["person", "label", "dates"])
+    text = base.mark_text(align="left", dx=4, color=PAPER, fontSize=11, fontWeight=600).encode(text="task:N")
+    rule = alt.Chart(pd.DataFrame({"x": [pd.Timestamp(deadline + timedelta(days=1))], "label": [f"go-live {fmt_day(deadline)}"]}))
+    line = rule.mark_rule(color=RED, strokeWidth=2.5).encode(x=alt.X("x:T", scale=dom))
+    lab = rule.mark_text(align="right", dx=-6, dy=4, color=RED, fontSize=16, font="Kalam", baseline="top").encode(
+        x=alt.X("x:T", scale=dom), y=alt.value(0), text="label:N")
+    return (shade + bars + text + line + lab).properties(height=48 * df["person"].nunique() + 40,
+                                                        background="transparent").configure_view(stroke=None)

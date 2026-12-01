@@ -82,7 +82,7 @@ def generate_json(
                     response_mime_type="application/json",
                     # Full JSON Schema: keeps Pydantic constraints (gt, max_length, ...) that response_schema rejects.
                     response_json_schema=schema.model_json_schema(),
-                    thinking_config=types.ThinkingConfig(thinking_level=thinking_level) if thinking_level else None,
+                    thinking_config=_thinking(model, thinking_level),
                     temperature=0,
                 ),
             )
@@ -149,7 +149,7 @@ def generate_tool_calls(
                     system_instruction=system or None,
                     tools=[types.Tool(function_declarations=declarations)],
                     tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="ANY")),
-                    thinking_config=types.ThinkingConfig(thinking_level=thinking_level) if thinking_level else None,
+                    thinking_config=_thinking(model, thinking_level),
                     temperature=0,
                 ),
             )
@@ -217,35 +217,64 @@ def embed(texts: list[str], task_type: str, *, trace: list | None = None, safe_m
 TRANSIENT_CODES = {429, 500, 503, 504}  # rate limit, server error, model overloaded, server deadline
 BACKOFF_SECONDS = (2, 5)
 REQUEST_TIMEOUT_MS = 60_000  # a hung request is retried instead of freezing the demo
-PRIMARY_COOLDOWN_SECONDS = 600  # after the main model fails, use the fallback first for this long
+COOLDOWN_SECONDS = 600  # a model that keeps failing goes to the back of the queue for this long
+QUOTA_COOLDOWN_SECONDS = 3600  # a model out of daily free-tier quota is skipped for this long
 
-_primary_down_until = 0.0
+_down_until: dict[str, float] = {}
+
+
+LEVEL_TO_BUDGET = {"MINIMAL": 0, "LOW": 512, "MEDIUM": 4096, "HIGH": 16384}
+
+
+def _thinking(model: str, level: str | None):
+    """Gemini 3 models take a thinking level; 2.x models take a token budget instead."""
+    if not level:
+        return None
+    from google.genai import types
+
+    if model.startswith("gemini-2."):
+        return types.ThinkingConfig(thinking_budget=LEVEL_TO_BUDGET.get(level.upper(), 1024))
+    return types.ThinkingConfig(thinking_level=level)
+
+
+def is_quota_error(e: Exception) -> bool:
+    text = str(e)
+    return "RESOURCE_EXHAUSTED" in text or "exceeded your current quota" in text
+
+
+def model_chain() -> list[str]:
+    """Main model, then fallbacks. Free-tier quotas are per model, so more models means more headroom."""
+    chain = [config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL, *config.GEMINI_EXTRA_MODELS]
+    return [m for i, m in enumerate(chain) if m and m not in chain[:i]]
 
 
 def _call_with_backoff(call, models: list[str] | None = None):
-    """Retry transient errors and timeouts on the main model, then on the fallback. Returns (response, model used)."""
-    global _primary_down_until
+    """Try each model in turn: retry overload errors with backoff, skip a model whose daily quota is used up.
+    Models that failed recently go last. Returns (response, model used)."""
     import httpx
     from google.genai import errors
 
-    if models is None:
-        models = [m for m in (config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL) if m]
-    if len(models) == 2 and models[0] == config.GEMINI_MODEL and time.monotonic() < _primary_down_until:
-        models.reverse()
-    for i, model in enumerate(models):
+    models = list(models) if models is not None else model_chain()
+    now = time.monotonic()
+    models.sort(key=lambda m: _down_until.get(m, 0) > now)  # stable: healthy models first, in order
+    last_error: Exception | None = None
+    for model in models:
         for wait in (*BACKOFF_SECONDS, None):
             try:
                 return call(model), model
             except (errors.APIError, httpx.TimeoutException) as e:
                 if isinstance(e, errors.APIError) and e.code not in TRANSIENT_CODES:
                     raise
+                last_error = e
+                if is_quota_error(e):  # retrying today won't help
+                    _down_until[model] = time.monotonic() + QUOTA_COOLDOWN_SECONDS
+                    break
                 if wait is None:
-                    if i == len(models) - 1:
-                        raise
-                    if model == config.GEMINI_MODEL:
-                        _primary_down_until = time.monotonic() + PRIMARY_COOLDOWN_SECONDS
+                    _down_until[model] = time.monotonic() + COOLDOWN_SECONDS
                     break
                 time.sleep(wait)
+    if last_error is not None:
+        raise last_error
     raise LLMUnavailable("No model configured")
 
 

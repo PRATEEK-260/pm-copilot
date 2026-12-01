@@ -19,6 +19,9 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 # Used only when the main model keeps returning 429/503 (overloaded). Empty = no fallback.
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
+# Tried after the fallback. Free-tier quotas are per model, so these keep the app working when one runs out.
+GEMINI_EXTRA_MODELS = [m.strip() for m in os.getenv(
+    "GEMINI_EXTRA_MODELS", "gemini-3.7-flash,gemini-2.5-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
 EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-2")
 CHROMA_DIR = DATA_DIR / "chroma"
 
@@ -29,6 +32,11 @@ TEAMS_WEBHOOK_URL = os.getenv("TEAMS_WEBHOOK_URL", "")
 SAFE_MODE = os.getenv("PMC_SAFE_MODE", "0") == "1"
 
 HOURS_PER_DAY = 8
+
+# Who the proposal and client emails come from, and the rate written into new SOWs for change requests.
+PM_NAME = os.getenv("PMC_PM_NAME", "Anita Rao")
+SUPPLIER = os.getenv("PMC_SUPPLIER", "Penthara Technologies")
+CHANGE_RATE_USD = float(os.getenv("PMC_CHANGE_RATE_USD", "60"))
 
 # The app's "today". Pin it for the demo (e.g. 2026-12-09, the sample meeting date) so the story is consistent
 # and cached agent outputs replay; empty = the real date.

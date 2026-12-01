@@ -8,6 +8,7 @@ import json
 import sqlite3
 
 from . import db, llm, retrieval
+from .comms import log_client
 from .schemas import (
     ChangeRequestDrafts, MeetingExtraction, ScheduleImpactRequest, ScheduleImpactResponse, ScopeVerdicts,
 )
@@ -185,6 +186,7 @@ def save_change_request(conn: sqlite3.Connection, project_id: int, r: dict, appr
          impact["days_added"], impact["new_end_date"], r["email"]),
     )
     conn.commit()
+    log_client(conn, "change_request", "to_client", r.get("email_subject") or f"Change request: {r['text']}", r["email"])
     db.audit(conn, approved_by, "change_request.sent", after={"cr_id": cur.lastrowid, "request": r["text"]})
     assert cur.lastrowid is not None
     return cur.lastrowid

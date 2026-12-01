@@ -1,0 +1,17 @@
+[
+  {
+    "name": "update_task",
+    "args": {
+      "task_id": "T1",
+      "status": "done"
+    }
+  },
+  {
+    "name": "update_task",
+    "args": {
+      "task_id": "T2",
+      "status": "blocked",
+      "blocked_reason": "Waiting for client's IT to approve permissions"
+    }
+  }
+]

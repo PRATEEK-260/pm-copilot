@@ -109,3 +109,28 @@ class ScheduleImpactResponse(BaseModel):
     affected_tasks: list[str]
     deadline_missed: bool
     working_days_late: int
+
+
+# ---------- Scope Guard, before the project: the proposed scope ----------
+
+class ScopeItem(BaseModel):
+    text: str = Field(description="One line of the scope, written as a contract clause")
+    source_quote: str = Field(description="Exact words from the meeting (or the client's reply) this line comes from")
+
+
+class ProposedScope(BaseModel):
+    title: str = Field(description="Short project name, e.g. 'Knowledge Base Copilot'")
+    client: str = Field(description="Client organisation name")
+    client_contact: str = Field(description="First name of the client person to address the proposal to")
+    summary: str = Field(description="One or two sentences: what will be built and why")
+    in_scope: list[ScopeItem] = Field(min_length=1, max_length=15)
+    exclusions: list[ScopeItem] = Field(default_factory=list, max_length=10)
+    assumptions: list[ScopeItem] = Field(default_factory=list, max_length=10)
+    start_date: str = Field(description="Start date as YYYY-MM-DD")
+    working_days: int = Field(ge=1, le=60, description="Engagement length in working days")
+    open_questions: list[str] = Field(default_factory=list, description="Things still to agree with the client")
+
+
+class AssignTaskArgs(BaseModel):
+    task_id: str = Field(description="Id of an existing task, e.g. T4")
+    owner: str = Field(description="Full name of a team member from the team list")

@@ -1,0 +1,27 @@
+Meeting: Discovery call, Knowledge Base Copilot
+Date: 2026-12-02
+Attendees: Anita Rao (Penthara, PM), Vikram Singh (Penthara, developer), Priya Mehta (Meridian Care, HR lead), Rahul Verma (Meridian Care, IT manager)
+
+Anita: Thanks for making time. Tell us what you'd like the Copilot to do.
+Priya: Our HR team answers the same questions every day: leave, benefits, onboarding for new joiners. We want staff to ask a Copilot in Teams instead.
+Rahul: Same on the IT side. Password reset guidance, VPN access, setting up a new laptop. Those are most of our calls.
+Anita: Where do the answers live today?
+Priya: In SharePoint. HR has two sites and IT has one, so three sites in total.
+Vikram: We'd build it in Copilot Studio, connect those three SharePoint sites as knowledge sources and publish it to Teams for all staff.
+Rahul: Sign-in has to go through Entra ID, our security team will insist on that.
+Vikram: That's how we'd set it up. We'd build around 25 topics across HR and IT.
+Priya: How long would it take?
+Anita: Two weeks. We could start on Monday 7 December and go live on Friday 18 December.
+Priya: That works. We'd want our own people to test it before it goes live.
+Anita: Yes, one round of user acceptance testing with testers you nominate, and we fix what they find. We'll also write an admin guide and a quick-start guide for staff.
+Priya: And we need someone to show our team how to keep it running. Not sure yet if that's one workshop, a few sessions or a recording.
+Anita: Then let's agree the format and the number of sessions for that knowledge transfer during the project.
+Rahul: Eventually I'd love it to raise ServiceNow tickets, but that's not for this phase.
+Anita: Understood, ServiceNow stays out of phase one.
+Priya: Some of our nurses would prefer Hindi, but English is fine to start with.
+Anita: So English only for now. What about reporting on usage?
+Rahul: No dashboards this time. We can look at Power BI later.
+Priya: We'll own the content itself. If a policy page is out of date, that's on us.
+Anita: Good, so rewriting your documents is not part of our work. We'll need the list of SharePoint sites and read access by day three, and your Copilot Studio licences in place.
+Rahul: I'll sort the licences. The site list and access might take a few days with our security team.
+Anita: Great. I'll send a proposed scope for you to review.

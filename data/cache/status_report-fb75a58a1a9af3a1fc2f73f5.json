@@ -1,0 +1,13 @@
+{
+  "headline": "Project Knowledge Base Copilot is Red due to blocked SharePoint permissions and a delayed task.",
+  "summary": "Progress is currently halted on the critical path because SharePoint site connections are blocked waiting for client IT approval, and Entra ID Sign-in is overdue. Additionally, a pending change request regarding ServiceNow integration requires review, and decisions are needed on additional HR training.",
+  "next_steps": [
+    "Follow up with client IT regarding SharePoint site permissions",
+    "Implement Entra ID Sign-in",
+    "Prepare HR and IT topics for development"
+  ],
+  "asks_of_client": [
+    "Rahul needs to share the SharePoint site list and grant read access to the supplier team",
+    "Client sponsor needs to decide on the ServiceNow integration change request and the additional training session for the HR team"
+  ]
+}
